@@ -85,6 +85,11 @@ static void rememberHeaders(NSURLSession *session, NSURLRequest *request) {
         NSString *name = kSpclientHeaders[i];
         if (all[name]) headers[name] = all[name];
     }
+    // Keep the account identity once learned, even when later requests are unrelated
+    // to the rootlist and therefore do not carry the username in their URL.
+    if (!headers[@"spotify-username"] && sg_spclientHeaders[@"spotify-username"]) {
+        headers[@"spotify-username"] = sg_spclientHeaders[@"spotify-username"];
+    }
     dispatch_async(dispatch_get_main_queue(), ^{
         sg_spclientHeaders = headers;
         NSArray *waiting = sg_headersWaiting;
