@@ -341,7 +341,7 @@ static CAGradientLayer *fill(CAShapeLayer *shape) {
             _last = 0;
         }
         float most = _idle ? 4 : SGRReduceMotion() ? 15 : 60;
-        _link.preferredFrameRateRange = CAFrameRateRangeMake(most / 2, most, most);
+        _link.preferredFrameRateRange = CAFrameRateRangeMake(most, most, most);
     } else if (_link) {
         [_link invalidate];
         _link = nil;
@@ -564,7 +564,7 @@ static void shapeNebula(CAShapeLayer *layer, const float *bands, CGFloat width, 
         CABasicAnimation *rotation = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
         rotation.fromValue = @0;
         rotation.toValue = @(M_PI * 2.0);
-        rotation.duration = 2.25;
+        rotation.duration = 1.6;
         rotation.repeatCount = HUGE_VALF;
         rotation.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
         rotation.removedOnCompletion = NO;
@@ -632,10 +632,10 @@ static void shapeNebula(CAShapeLayer *layer, const float *bands, CGFloat width, 
             shapeHills(_frontShape, _front, bounds.size.width, baseline, foot, screen * kFrontHeight, rest);
         }
     } else {
-        _backFill.opacity = 0;
-        _frontFill.opacity = 0;
-        _backShape.path = nil;
-        _frontShape.path = nil;
+        if (_backFill.opacity != 0) _backFill.opacity = 0;
+        if (_frontFill.opacity != 0) _frontFill.opacity = 0;
+        if (_backShape.path) _backShape.path = nil;
+        if (_frontShape.path) _frontShape.path = nil;
     }
 
     // Live Visuals are a separate transparent overlay; they never replace the selected background.
@@ -644,7 +644,7 @@ static void shapeNebula(CAShapeLayer *layer, const float *bands, CGFloat width, 
         _pulseLayer.opacity = MIN(cap, _pulseEnvelope * cap);
         CGFloat hue = fmod(CACurrentMediaTime() * 0.045, 1.0);
         _pulseLayer.backgroundColor = [UIColor colorWithHue:hue saturation:0.72 brightness:1 alpha:1].CGColor;
-    } else {
+    } else if (_pulseLayer.opacity != 0) {
         _pulseLayer.opacity = 0;
     }
 
