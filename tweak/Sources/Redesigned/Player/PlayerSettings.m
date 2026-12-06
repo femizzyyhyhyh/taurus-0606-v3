@@ -29,6 +29,67 @@ static void SGRSetVisualizerStyleValue(NSString *style) {
   SGRPlayerVisualiserUpdate();
 }
 
+@interface SGRLiveVisualsPickerController : UITableViewController
+@end
+
+@implementation SGRLiveVisualsPickerController {
+  NSArray<NSString *> *_modes;
+  NSArray<NSString *> *_descriptions;
+}
+
+- (instancetype)init {
+  if (!(self = [super initWithStyle:UITableViewStyleInsetGrouped])) return nil;
+  self.title = @"Live Visuals";
+  _modes = @[@"Off", @"Flashing Screen", @"Laser Show"];
+  _descriptions = @[
+    @"Keep the player artwork unchanged",
+    @"A subtle bass-reactive color glow; no rapid strobing",
+    @"Colorful audio-reactive geometric beams over the artwork"
+  ];
+  return self;
+}
+
+- (void)viewDidLoad {
+  [super viewDidLoad];
+  self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+  self.tableView.backgroundColor = SGPageBackground();
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { #pragma unused(tableView) return 1; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { #pragma unused(tableView, section) return (NSInteger)_modes.count; }
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+  #pragma unused(tableView, section)
+  return @"Live Visuals is independent of the Background setting. Lyrics and player controls remain in their normal layers. Reduce Motion limits the flashing effect.";
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+  UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"SGRLiveVisualsCell"];
+  if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"SGRLiveVisualsCell"];
+  NSString *mode = _modes[indexPath.row];
+  NSString *selected = [NSUserDefaults.standardUserDefaults stringForKey:SGRKeyPlayerLiveVisuals] ?: @"Off";
+  cell.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+  cell.textLabel.text = mode;
+  cell.textLabel.textColor = UIColor.whiteColor;
+  cell.detailTextLabel.text = _descriptions[indexPath.row];
+  cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+  cell.accessoryType = [selected isEqualToString:mode] ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+  cell.tintColor = SGGreen() ?: UIColor.systemGreenColor;
+  return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+  [tableView deselectRowAtIndexPath:indexPath animated:YES];
+  NSString *mode = _modes[indexPath.row];
+  [NSUserDefaults.standardUserDefaults setObject:mode forKey:SGRKeyPlayerLiveVisuals];
+  [NSNotificationCenter.defaultCenter postNotificationName:SGNotificationLiveVisualsDidChange object:mode];
+  SGRPlayerVisualiserUpdate();
+  [tableView reloadData];
+  [self.navigationController popViewControllerAnimated:YES];
+}
+
+@end
+
 @interface SGRVisualizerStylePickerController : UITableViewController
 @end
 
@@ -40,15 +101,13 @@ static void SGRSetVisualizerStyleValue(NSString *style) {
 - (instancetype)init {
   if (!(self = [super initWithStyle:UITableViewStyleInsetGrouped])) return nil;
   self.title = @"Visualizer style";
-  _styles = @[ @"Hills", @"Nebula", @"Bars", @"Halo", @"Orbit", @"Flashing Screen", @"Laser Show" ];
+  _styles = @[ @"Hills", @"Nebula", @"Bars", @"Halo", @"Orbit" ];
   _descriptions = @[
     @"Soft audio-reactive hills",
     @"GPU nebula shader",
     @"GPU bars shader",
     @"GPU halo shader",
-    @"Radial orbit visualiser",
-    @"Gentle bass-reactive screen glow; deliberately avoids rapid strobing",
-    @"Audio-reactive geometric laser beams and rotating 3D-style tunnels"
+    @"Radial orbit visualiser"
   ];
   return self;
 }
@@ -71,7 +130,7 @@ static void SGRSetVisualizerStyleValue(NSString *style) {
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
   #pragma unused(tableView, section)
-  return @"Flashing Screen uses a restrained bass-reactive glow, not a rapid strobe. Reduce Motion further limits the effect. Laser Show draws simulated on-screen beams; it does not use real lasers.";
+  return @"Choose the shape used when the Visualiser background is selected.";
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -465,7 +524,7 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
   });
   lyricsSource.visible = lyricsBlur.visible;
 
-  SGModRow *visualizerStyle = SGPageRow(@"Live Visuals", ^UIViewController *{
+  SGModRow *visualizerStyle = SGPageRow(@"Visualizer style", ^UIViewController *{
     return [[SGRVisualizerStylePickerController alloc] init];
   });
   visualizerStyle.value = ^NSString *{
@@ -477,6 +536,14 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
     if (kind == SGRPlayerBackgroundAnimated) kind = SGRPlayerAnimatedFallback();
     return kind == SGRPlayerBackgroundVisualiser;
   };
+
+  SGModRow *liveVisuals = SGPageRow(@"Live Visuals", ^UIViewController *{
+    return [[SGRLiveVisualsPickerController alloc] init];
+  });
+  liveVisuals.value = ^NSString *{
+    return [NSUserDefaults.standardUserDefaults stringForKey:SGRKeyPlayerLiveVisuals] ?: @"Off";
+  };
+  liveVisuals.refreshOn = SGNotificationLiveVisualsDidChange;
 
   SGModRow *reset = SGActionRow(@"Reset", nil, ^{
     SGRResetFluidSettings();
@@ -522,6 +589,8 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
     SGNotedSection(@"This song", @[lyricsBlur, lyricsSource],
         @"Lyrics blur and source are remembered separately for each song."),
     SGSection(nil, @[animatedFallback, sources, lowData]),
+    SGNotedSection(@"Live Visuals", @[liveVisuals],
+        @"Flashing Screen and Laser Show overlay the selected player background. They do not require the Visualiser background."),
     SGNotedSection(@"Visualizer", @[visualizerStyle],
         @"Nebula, Bars and Halo compile on the GPU. Hills remains available as a fallback."),
     SGNotedSection(nil, fluid, @"Brightness above 100% can make white text harder to read. A paused song holds the "

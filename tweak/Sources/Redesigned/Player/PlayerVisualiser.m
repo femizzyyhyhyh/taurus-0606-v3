@@ -21,6 +21,18 @@ static const NSTimeInterval kTransitionSlack = 0.05;
 
 #define SGKeyVisualizerStyle @"spotifyglass.taurus.visualizer.style"
 #define SGNotificationVisualizerStyleDidChange @"com.spotifyglass.taurus.visualizer.styleDidChange"
+#define SGNotificationLiveVisualsDidChange @"com.spotifyglass.taurus.liveVisuals.didChange"
+
+static NSString *SGRPlayerLiveVisualsMode(void) {
+    NSString *mode = [NSUserDefaults.standardUserDefaults stringForKey:SGRKeyPlayerLiveVisuals];
+    return mode.length ? mode : @"Off";
+}
+
+static BOOL SGRPlayerVisualizerBackgroundSelected(void) {
+    SGRPlayerBackgroundKind background = SGRPlayerBackground();
+    return background == SGRPlayerBackgroundVisualiser
+        || (background == SGRPlayerBackgroundAnimated && SGRPlayerAnimatedFallback() == SGRPlayerBackgroundVisualiser);
+}
 
 static NSString *SGRVisCurrentStyle(void) {
     NSString *s = [NSUserDefaults.standardUserDefaults stringForKey:SGKeyVisualizerStyle];
@@ -150,6 +162,7 @@ static CAGradientLayer *fill(CAShapeLayer *shape) {
     [center addObserver:self selector:@selector(artworkChanged) name:SGRNowPlayingArtworkDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(updateBlurOpacity) name:SGRPlayerBlurOpacityDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(styleChanged) name:SGNotificationVisualizerStyleDidChange object:nil];
+    [center addObserver:self selector:@selector(styleChanged) name:SGNotificationLiveVisualsDidChange object:nil];
     [self updateBlurOpacity];
     SGRObservePlayerTransition(self, ^(id owner) { [owner updateMotion]; }, ^(id owner) { [owner updateMotion]; });
     SGAddPlayerStateObserver(self);
@@ -495,46 +508,61 @@ static void shapeNebula(CAShapeLayer *layer, const float *bands, CGFloat width, 
     CGFloat screen = _screenHeight > 0 ? _screenHeight : bounds.size.height;
     CGFloat foot = MAX(baseline, bounds.size.height), rest = round(screen * kRestHeight);
     NSString *style = _style ?: @"Hills";
+    BOOL visualizerBackground = SGRPlayerVisualizerBackgroundSelected();
+    NSString *liveMode = SGRPlayerLiveVisualsMode();
+    BOOL flashing = [liveMode isEqualToString:@"Flashing Screen"];
+    BOOL laserShow = [liveMode isEqualToString:@"Laser Show"];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    if ([style isEqualToString:@"Bars"]) {
-        _backFill.opacity = 0.45f;
-        shapeBars(_backShape, _back, bounds.size.width, baseline, foot, screen * kBackHeight, rest * 1.5);
-        shapeBars(_frontShape, _front, bounds.size.width, baseline, foot, screen * kFrontHeight, rest);
-    } else if ([style isEqualToString:@"Halo"]) {
-        _backFill.opacity = 0.50f;
-        CGFloat centerY = baseline - screen * 0.18;
-        CGFloat maxR = MIN(bounds.size.width, screen) * 0.28;
-        CGFloat baseR = MIN(bounds.size.width, screen) * 0.07;
-        shapeHalo(_backShape, _back, bounds.size.width, centerY, maxR * 1.15, baseR * 1.2, YES);
-        shapeHalo(_frontShape, _front, bounds.size.width, centerY, maxR * 0.85, baseR * 0.85, NO);
-    } else if ([style isEqualToString:@"Orbit"]) {
-        _backFill.opacity = 0.42f;
-        CGFloat centerY = baseline - screen * 0.22;
-        shapeOrbit(_backShape, _back, bounds.size.width, centerY, screen * 0.055, screen * 0.13, rest * 1.5);
-        shapeOrbit(_frontShape, _front, bounds.size.width, centerY, screen * 0.105, screen * 0.18, rest);
-    } else if ([style isEqualToString:@"Nebula"]) {
-        _backFill.opacity = 0.65f;
-        shapeNebula(_backShape, _back, bounds.size.width, baseline, foot, screen * (kBackHeight * 1.15), rest * 2.0, YES);
-        shapeNebula(_frontShape, _front, bounds.size.width, baseline, foot, screen * (kFrontHeight * 1.15), rest * 1.4, NO);
-    } else if ([style isEqualToString:@"Flashing Screen"]) {
+
+    if (visualizerBackground) {
+        if ([style isEqualToString:@"Bars"]) {
+            _backFill.opacity = 0.45f;
+            shapeBars(_backShape, _back, bounds.size.width, baseline, foot, screen * kBackHeight, rest * 1.5);
+            shapeBars(_frontShape, _front, bounds.size.width, baseline, foot, screen * kFrontHeight, rest);
+        } else if ([style isEqualToString:@"Halo"]) {
+            _backFill.opacity = 0.50f;
+            CGFloat centerY = baseline - screen * 0.18;
+            CGFloat maxR = MIN(bounds.size.width, screen) * 0.28;
+            CGFloat baseR = MIN(bounds.size.width, screen) * 0.07;
+            shapeHalo(_backShape, _back, bounds.size.width, centerY, maxR * 1.15, baseR * 1.2, YES);
+            shapeHalo(_frontShape, _front, bounds.size.width, centerY, maxR * 0.85, baseR * 0.85, NO);
+        } else if ([style isEqualToString:@"Orbit"]) {
+            _backFill.opacity = 0.42f;
+            CGFloat centerY = baseline - screen * 0.22;
+            shapeOrbit(_backShape, _back, bounds.size.width, centerY, screen * 0.055, screen * 0.13, rest * 1.5);
+            shapeOrbit(_frontShape, _front, bounds.size.width, centerY, screen * 0.105, screen * 0.18, rest);
+        } else if ([style isEqualToString:@"Nebula"]) {
+            _backFill.opacity = 0.65f;
+            shapeNebula(_backShape, _back, bounds.size.width, baseline, foot, screen * (kBackHeight * 1.15), rest * 2.0, YES);
+            shapeNebula(_frontShape, _front, bounds.size.width, baseline, foot, screen * (kFrontHeight * 1.15), rest * 1.4, NO);
+        } else {
+            _backFill.opacity = 0.55f;
+            _backShape.fillRule = kCAFillRuleNonZero;
+            _frontShape.fillRule = kCAFillRuleNonZero;
+            shapeHills(_backShape, _back, bounds.size.width, baseline, foot, screen * kBackHeight, rest * 1.5);
+            shapeHills(_frontShape, _front, bounds.size.width, baseline, foot, screen * kFrontHeight, rest);
+        }
+    } else {
         _backFill.opacity = 0;
         _frontFill.opacity = 0;
         _backShape.path = nil;
         _frontShape.path = nil;
+    }
+
+    // Live Visuals are a separate transparent overlay; they never replace the selected background.
+    if (flashing) {
         _laserShape.path = nil;
         float bass = (_front[0] + _front[1] + _front[2]) / 3.0f;
-        // A restrained bass-following glow, not a rapid strobe. Reduce Motion lowers it further.
         float cap = SGRReduceMotion() ? 0.035f : 0.12f;
         _pulseLayer.opacity = (float)MIN(cap, 0.012f + bass * cap);
         CGFloat hue = fmod(CACurrentMediaTime() * 0.035, 1.0);
         _pulseLayer.backgroundColor = [UIColor colorWithHue:hue saturation:0.62 brightness:0.95 alpha:1].CGColor;
-    } else if ([style isEqualToString:@"Laser Show"]) {
-        _backFill.opacity = 0;
-        _frontFill.opacity = 0;
-        _backShape.path = nil;
-        _frontShape.path = nil;
+    } else {
         _pulseLayer.opacity = 0;
+    }
+
+    if (laserShow) {
         CGFloat w = bounds.size.width, h = bounds.size.height;
         CGFloat cx = w * 0.5, cy = h * 0.43;
         CGFloat energy = MIN(1.0, MAX(0.0, (_front[0] + _front[1] + _front[2] + _front[3]) * 0.25));
@@ -569,14 +597,6 @@ static void shapeNebula(CAShapeLayer *layer, const float *bands, CGFloat width, 
         _laserShape.shadowColor = _laserShape.strokeColor;
         _laserShape.lineWidth = 1.0 + energy * 1.2;
     } else {
-        _backFill.opacity = 0.55f;
-        _backShape.fillRule = kCAFillRuleNonZero;
-        _frontShape.fillRule = kCAFillRuleNonZero;
-        shapeHills(_backShape, _back, bounds.size.width, baseline, foot, screen * kBackHeight, rest * 1.5);
-        shapeHills(_frontShape, _front, bounds.size.width, baseline, foot, screen * kFrontHeight, rest);
-    }
-    if (![style isEqualToString:@"Flashing Screen"] && ![style isEqualToString:@"Laser Show"]) {
-        _pulseLayer.opacity = 0;
         _laserShape.path = nil;
     }
     [CATransaction commit];
@@ -589,10 +609,7 @@ static void shapeNebula(CAShapeLayer *layer, const float *bands, CGFloat width, 
 static SGRVisualiserView *sg_view;
 
 BOOL SGRPlayerVisualiserShowing(void) {
-    SGRPlayerBackgroundKind background = SGRPlayerBackground();
-    return background == SGRPlayerBackgroundVisualiser
-        || (background == SGRPlayerBackgroundAnimated
-            && SGRPlayerAnimatedFallback() == SGRPlayerBackgroundVisualiser);
+    return SGRPlayerVisualizerBackgroundSelected() || ![SGRPlayerLiveVisualsMode() isEqualToString:@"Off"];
 }
 
 UIView *SGRPlayerVisualiserPreview(void) {
@@ -614,7 +631,8 @@ static void layOut(SGRArtworkField *field) {
 
 void SGRPlayerVisualiserUpdate(void) {
     SGRArtworkField *field = SGRPlayerField();
-    BOOL wanted = SGRPlayerVisualiserShowing() && field && !SGRPlayerMotionShowing();
+    BOOL liveVisuals = ![SGRPlayerLiveVisualsMode() isEqualToString:@"Off"];
+    BOOL wanted = field && ((SGRPlayerVisualizerBackgroundSelected() && !SGRPlayerMotionShowing()) || liveVisuals);
     if (!wanted) {
         SGRVisualiserView *old = sg_view;
         sg_view = nil;
@@ -629,7 +647,7 @@ void SGRPlayerVisualiserUpdate(void) {
         BOOL blurred = SGRPlayerLyricsOpen() && SGRPlayerMotionLyricsBlurEnabled();
         [sg_view setBlurred:blurred animated:NO];
         [sg_view appear:field.window != nil];
-        SGLog(@"redesign player: visualizer on the field");
+        SGLog(@"redesign player: visualizer/live visuals overlay on the field");
     } else {
         BOOL blurred = SGRPlayerLyricsOpen() && SGRPlayerMotionLyricsBlurEnabled();
         if (blurred != sg_view.blurred) [sg_view setBlurred:blurred animated:sg_view.window != nil];
