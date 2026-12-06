@@ -17,6 +17,8 @@ static const CGFloat kCardPadding = 16, kCoverSide = 64;
 #define SGKeyVisualizerStyle @"spotifyglass.taurus.visualizer.style"
 #define SGNotificationVisualizerStyleDidChange @"com.spotifyglass.taurus.visualizer.styleDidChange"
 #define SGNotificationLiveVisualsDidChange @"com.spotifyglass.taurus.liveVisuals.didChange"
+#define SGKeyLaserStyle @"spotifyglass.taurus.laser.style"
+#define SGNotificationLaserStyleDidChange @"com.spotifyglass.taurus.laser.styleDidChange"
 
 static NSString *SGRVisualizerStyleValue(void) {
   NSString *style = [NSUserDefaults.standardUserDefaults stringForKey:SGKeyVisualizerStyle];
@@ -90,6 +92,75 @@ static void SGRSetVisualizerStyleValue(NSString *style) {
   NSString *mode = _modes[indexPath.row];
   [NSUserDefaults.standardUserDefaults setObject:mode forKey:SGRKeyPlayerLiveVisuals];
   [NSNotificationCenter.defaultCenter postNotificationName:SGNotificationLiveVisualsDidChange object:mode];
+  SGRPlayerVisualiserUpdate();
+  [tableView reloadData];
+  [self.navigationController popViewControllerAnimated:YES];
+}
+
+@end
+
+@interface SGRLaserStylePickerController : UITableViewController
+@end
+
+@implementation SGRLaserStylePickerController {
+  NSArray<NSString *> *_styles;
+  NSArray<NSString *> *_descriptions;
+}
+
+- (instancetype)init {
+  if (!(self = [super initWithStyle:UITableViewStyleInsetGrouped])) return nil;
+  self.title = @"Laser animation";
+  _styles = @[@"Tunnel", @"Prism", @"Fan", @"Orbit"];
+  _descriptions = @[
+    @"Layered perspective rings with radial beams",
+    @"Six-sided prism lines that rotate around the center",
+    @"A sweeping fan of curved laser beams",
+    @"Elliptical orbital rings and radial spokes"
+  ];
+  return self;
+}
+
+- (void)viewDidLoad {
+  [super viewDidLoad];
+  self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+  self.tableView.backgroundColor = SGPageBackground();
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+  #pragma unused(tableView)
+  return 1;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+  #pragma unused(tableView, section)
+  return (NSInteger)_styles.count;
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+  #pragma unused(tableView, section)
+  return @"Laser movement follows the detected rhythm of the song. Faster detected beats move the animation faster; kick hits pulse the beams.";
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+  UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"SGRLaserStyleCell"];
+  if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"SGRLaserStyleCell"];
+  NSString *style = _styles[indexPath.row];
+  NSString *selected = [NSUserDefaults.standardUserDefaults stringForKey:SGKeyLaserStyle] ?: @"Tunnel";
+  cell.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+  cell.textLabel.text = style;
+  cell.textLabel.textColor = UIColor.whiteColor;
+  cell.detailTextLabel.text = _descriptions[indexPath.row];
+  cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+  cell.accessoryType = [selected isEqualToString:style] ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+  cell.tintColor = SGGreen() ?: UIColor.systemGreenColor;
+  return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+  [tableView deselectRowAtIndexPath:indexPath animated:YES];
+  NSString *style = _styles[indexPath.row];
+  [NSUserDefaults.standardUserDefaults setObject:style forKey:SGKeyLaserStyle];
+  [NSNotificationCenter.defaultCenter postNotificationName:SGNotificationLaserStyleDidChange object:style];
   SGRPlayerVisualiserUpdate();
   [tableView reloadData];
   [self.navigationController popViewControllerAnimated:YES];
@@ -553,6 +624,17 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
   liveVisuals.refreshOn = SGNotificationLiveVisualsDidChange;
   liveVisuals.visible = ^BOOL { return YES; };
 
+  SGModRow *laserStyle = SGPageRow(@"Laser animation", ^UIViewController *{
+    return [[SGRLaserStylePickerController alloc] init];
+  });
+  laserStyle.value = ^NSString *{
+    return [NSUserDefaults.standardUserDefaults stringForKey:SGKeyLaserStyle] ?: @"Tunnel";
+  };
+  laserStyle.refreshOn = SGNotificationLaserStyleDidChange;
+  laserStyle.visible = ^BOOL {
+    return [[NSUserDefaults.standardUserDefaults stringForKey:SGRKeyPlayerLiveVisuals] isEqualToString:@"Laser Show"];
+  };
+
   SGModRow *reset = SGActionRow(@"Reset", nil, ^{
     SGRResetFluidSettings();
     SGRSetVisualizerStyleValue(@"Hills");
@@ -597,8 +679,8 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
     SGNotedSection(@"This song", @[lyricsBlur, lyricsSource],
         @"Lyrics blur and source are remembered separately for each song."),
     SGSection(nil, @[animatedFallback, sources, lowData]),
-    SGNotedSection(@"Live Visuals", @[liveVisuals],
-        @"Flashing Lights and Laser Show use a black stage, hide the album cover, and remain independent of the selected Background. Lyrics and controls stay visible."),
+    SGNotedSection(@"Live Visuals", @[liveVisuals, laserStyle],
+        @"Flashing Lights and Laser Show use a black stage, hide the album cover, and remain independent of the selected Background. Laser animations follow the detected song rhythm. Lyrics and controls stay visible."),
     SGNotedSection(@"Visualizer", @[visualizerStyle],
         @"Nebula, Bars and Halo compile on the GPU. Hills remains available as a fallback."),
     SGNotedSection(nil, fluid, @"Brightness above 100% can make white text harder to read. A paused song holds the "
