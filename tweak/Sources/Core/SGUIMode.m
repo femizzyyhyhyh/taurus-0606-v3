@@ -26,6 +26,7 @@ SGAppearanceMode SGAppearanceModeStored(void) {
     if ([defaults objectForKey:SGKeyAppearanceMode]) {
         NSInteger mode = [defaults integerForKey:SGKeyAppearanceMode];
         if (mode < SGAppearanceModeClassic || mode > SGAppearanceModeMP3) mode = SGAppearanceModeClassic;
+        if (mode == SGAppearanceModeMP3) mode = SGAppearanceModeAppleMusic;
         return SGRedesignAvailable() ? (SGAppearanceMode)mode : SGAppearanceModeClassic;
     }
     return SGRedesignAvailable() && SGFlag(SGKeyRedesign, YES) ? SGAppearanceModeAppleMusic : SGAppearanceModeClassic;

@@ -122,19 +122,19 @@ static SGModRow *unavailableRow(void) {
 
 UIViewController *SGAppearanceSettingsPage(void) {
     NSMutableArray<SGModRow *> *rows = [NSMutableArray array];
-    NSArray<NSString *> *choices = SGRedesignAvailable() ? @[@"Classic Spotify", @"Apple Music", @"MP3 Player"] : @[@"Classic Spotify"];
+    NSArray<NSString *> *choices = SGRedesignAvailable() ? @[@"Classic Spotify", @"Apple Music"] : @[@"Classic Spotify"];
     SGModRow *mode = SGMenuRow(@"Spotify appearance", choices, ^NSString *{
         NSInteger selected = SGAppearanceModeStored();
         if (selected < 0 || selected >= (NSInteger)choices.count) selected = 0;
         return choices[(NSUInteger)selected];
     }, ^(NSInteger index) {
-        SGAppearanceMode selected = (SGAppearanceMode)MAX(0, MIN((NSInteger)SGAppearanceModeMP3, index));
+        SGAppearanceMode selected = (SGAppearanceMode)MAX(0, MIN((NSInteger)SGAppearanceModeAppleMusic, index));
         if (!SGRedesignAvailable()) selected = SGAppearanceModeClassic;
         SGSetInt(SGKeyAppearanceMode, selected);
         SGSetEnabled(SGKeyRedesign, selected != SGAppearanceModeClassic);
         offerRestart(selected != SGAppearanceModeClassic);
     });
-    mode.info = @"Classic keeps Spotify's original interface. Apple Music uses Taurus's redesigned interface. MP3 Player gives the redesigned player a compact, squared-off retro treatment. Changes apply after restarting Spotify.";
+    mode.info = @"Classic keeps Spotify's original interface. Apple Music uses Taurus's redesigned interface. MP3 Player is temporarily unavailable while its interface is being completed. Changes apply after restarting Spotify.";
     [rows addObject:SGWithSymbol(mode, @"paintbrush.pointed")];
     if (!SGRedesignAvailable()) {
         [rows addObject:unavailableRow()];
