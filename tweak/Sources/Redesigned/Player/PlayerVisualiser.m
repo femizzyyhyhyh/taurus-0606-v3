@@ -162,7 +162,7 @@ static CAGradientLayer *fill(CAShapeLayer *shape) {
     [center addObserver:self selector:@selector(artworkChanged) name:SGRNowPlayingArtworkDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(updateBlurOpacity) name:SGRPlayerBlurOpacityDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(styleChanged) name:SGNotificationVisualizerStyleDidChange object:nil];
-    [center addObserver:self selector:@selector(styleChanged) name:SGNotificationLiveVisualsDidChange object:nil];
+    [center addObserver:self selector:@selector(liveVisualsChanged) name:SGNotificationLiveVisualsDidChange object:nil];
     [self updateBlurOpacity];
     SGRObservePlayerTransition(self, ^(id owner) { [owner updateMotion]; }, ^(id owner) { [owner updateMotion]; });
     SGAddPlayerStateObserver(self);
@@ -174,6 +174,12 @@ static CAGradientLayer *fill(CAShapeLayer *shape) {
 - (void)dealloc {
     [NSNotificationCenter.defaultCenter removeObserver:self];
     [_link invalidate];
+}
+
+- (void)liveVisualsChanged {
+    _idle = NO;
+    [self draw];
+    [self updateMotion];
 }
 
 - (void)styleChanged {
@@ -649,6 +655,7 @@ void SGRPlayerVisualiserUpdate(void) {
         [sg_view appear:field.window != nil];
         SGLog(@"redesign player: visualizer/live visuals overlay on the field");
     } else {
+        [sg_view draw];
         BOOL blurred = SGRPlayerLyricsOpen() && SGRPlayerMotionLyricsBlurEnabled();
         if (blurred != sg_view.blurred) [sg_view setBlurred:blurred animated:sg_view.window != nil];
     }

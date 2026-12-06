@@ -55,8 +55,14 @@ static void SGRSetVisualizerStyleValue(NSString *style) {
   self.tableView.backgroundColor = SGPageBackground();
 }
 
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { #pragma unused(tableView) return 1; }
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { #pragma unused(tableView, section) return (NSInteger)_modes.count; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+  #pragma unused(tableView)
+  return 1;
+}
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+  #pragma unused(tableView, section)
+  return (NSInteger)_modes.count;
+}
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
   #pragma unused(tableView, section)
