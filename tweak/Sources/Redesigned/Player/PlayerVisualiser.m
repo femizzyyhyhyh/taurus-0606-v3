@@ -701,8 +701,8 @@ static void shapeNebula(CAShapeLayer *layer, const float *bands, CGFloat width, 
         _laserShowActive = laserShow;
         [self setLaserShowActive:laserShow];
     } else if (laserShow &&
-               (!_laserShape.animationForKey:@"sg.laser.rotation" ||
-                !_laserShape.animationForKey:@"sg.laser.color")) {
+               (![_laserShape animationForKey:@"sg.laser.rotation"] ||
+                ![_laserShape animationForKey:@"sg.laser.color"])) {
         // Recover if Core Animation drops an animation during a layer lifecycle change.
         // Existing animations are never restarted by audio ticks.
         [self setLaserShowActive:YES];
