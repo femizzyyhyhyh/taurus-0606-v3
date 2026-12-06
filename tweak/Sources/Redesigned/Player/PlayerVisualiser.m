@@ -72,6 +72,7 @@ static NSDictionary *noActions(void) {
     UIView *_content;
     CAGradientLayer *_backFill, *_frontFill;
     CAShapeLayer *_backShape, *_frontShape, *_laserShape;
+    CAGradientLayer *_laserFadeMask;
     CALayer *_pulseLayer;
     UIVisualEffectView *_lyricsBlur;
     UIViewPropertyAnimator *_lyricsBlurAnimator;
@@ -141,6 +142,7 @@ static CAGradientLayer *fill(CAShapeLayer *shape) {
     _pulseLayer.actions = noActions();
     [_content.layer addSublayer:_pulseLayer];
     _laserShape = [CAShapeLayer layer];
+    _laserShape.anchorPoint = CGPointMake(0.5, 0.5);
     _laserShape.fillColor = UIColor.clearColor.CGColor;
     _laserShape.strokeColor = UIColor.whiteColor.CGColor;
     _laserShape.lineWidth = 1.25;
@@ -153,6 +155,20 @@ static CAGradientLayer *fill(CAShapeLayer *shape) {
     _laserShape.lineWidth = 1.4;
     _laserShape.allowsEdgeAntialiasing = YES;
     _laserShape.actions = noActions();
+
+    // Fade the geometry into the lower stage instead of letting every beam/ring
+    // terminate at a hard horizontal edge behind the player controls.
+    _laserFadeMask = [CAGradientLayer layer];
+    _laserFadeMask.startPoint = CGPointMake(0.5, 0.0);
+    _laserFadeMask.endPoint = CGPointMake(0.5, 1.0);
+    _laserFadeMask.colors = @[
+        (id)[UIColor colorWithWhite:0 alpha:1].CGColor,
+        (id)[UIColor colorWithWhite:0 alpha:1].CGColor,
+        (id)[UIColor colorWithWhite:0 alpha:0].CGColor
+    ];
+    _laserFadeMask.locations = @[@0.0, @0.48, @0.82];
+    _laserFadeMask.actions = noActions();
+    _laserShape.mask = _laserFadeMask;
     [_content.layer addSublayer:_laserShape];
     [self addSubview:_content];
     _lyricsBlur = [[UIVisualEffectView alloc] initWithEffect:nil];
@@ -266,6 +282,7 @@ static CAGradientLayer *fill(CAShapeLayer *shape) {
         [CATransaction setDisableActions:YES];
         _laserShape.bounds = (CGRect){CGPointZero, laserSize};
         _laserShape.position = laserPosition;
+        _laserFadeMask.frame = _laserShape.bounds;
         [CATransaction commit];
     }
     [self rebuildLaserPathIfNeeded];
@@ -593,16 +610,24 @@ static void shapeNebula(CAShapeLayer *layer, const float *bands, CGFloat width, 
         [_laserShape addAnimation:rotation forKey:rotationKey];
     }
     if (![_laserShape animationForKey:colorKey]) {
+        // Dense HSV samples make the full rainbow cycle interpolate as a continuous
+        // hue sweep rather than visibly jumping between a handful of distant RGB stops.
+        NSMutableArray *colorValues = [NSMutableArray arrayWithCapacity:49];
+        NSMutableArray *keyTimes = [NSMutableArray arrayWithCapacity:49];
+        const NSUInteger colorSteps = 49;
+        for (NSUInteger i = 0; i < colorSteps; i++) {
+            CGFloat progress = (CGFloat)i / (CGFloat)(colorSteps - 1);
+            UIColor *color = [UIColor colorWithHue:progress
+                                         saturation:0.94
+                                         brightness:1.0
+                                              alpha:1.0];
+            [colorValues addObject:(id)color.CGColor];
+            [keyTimes addObject:@(progress)];
+        }
         CAKeyframeAnimation *colors = [CAKeyframeAnimation animationWithKeyPath:@"strokeColor"];
-        colors.values = @[
-            (id)[UIColor colorWithRed:0.05 green:0.85 blue:1 alpha:1].CGColor,
-            (id)[UIColor colorWithRed:0.72 green:0.18 blue:1 alpha:1].CGColor,
-            (id)[UIColor colorWithRed:1 green:0.12 blue:0.42 alpha:1].CGColor,
-            (id)[UIColor colorWithRed:1 green:0.72 blue:0.08 alpha:1].CGColor,
-            (id)[UIColor colorWithRed:0.08 green:1 blue:0.62 alpha:1].CGColor,
-            (id)[UIColor colorWithRed:0.05 green:0.85 blue:1 alpha:1].CGColor
-        ];
-        colors.duration = 3.0;
+        colors.values = colorValues;
+        colors.keyTimes = keyTimes;
+        colors.duration = 5.0;
         colors.repeatCount = HUGE_VALF;
         colors.calculationMode = kCAAnimationLinear;
         colors.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
@@ -675,6 +700,12 @@ static void shapeNebula(CAShapeLayer *layer, const float *bands, CGFloat width, 
     if (laserShow != _laserShowActive) {
         _laserShowActive = laserShow;
         [self setLaserShowActive:laserShow];
+    } else if (laserShow &&
+               (!_laserShape.animationForKey:@"sg.laser.rotation" ||
+                !_laserShape.animationForKey:@"sg.laser.color")) {
+        // Recover if Core Animation drops an animation during a layer lifecycle change.
+        // Existing animations are never restarted by audio ticks.
+        [self setLaserShowActive:YES];
     }
     if (laserShow) {
         CGFloat energy = MIN(1.0, MAX(0.0, (_front[0] + _front[1] + _front[2] + _front[3]) * 0.25));
