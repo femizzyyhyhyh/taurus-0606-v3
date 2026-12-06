@@ -143,7 +143,7 @@ actor SGStemSeparator {
         try Task.checkCancellation()
         let result: MLFeatureProvider
         if accelerated, let neural {
-            do { result = try neural.prediction(from: provider) }
+            do { result = try await neural.prediction(from: provider) }
             catch {
                 try Task.checkCancellation()
                 neuralFailed = true
