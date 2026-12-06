@@ -1042,22 +1042,37 @@ static void SGNOVACreateSpotifyPlaylist(NSString *title, NSString *description, 
       });
 }
 static NSArray<NSDictionary<NSString *, NSString *> *> *SGNOVATracksFromText(NSString *text) {
-    NSMutableArray *tracks = [NSMutableArray array];
-    NSArray *lines = [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet];
+    NSMutableArray<NSDictionary<NSString *, NSString *> *> *tracks = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    NSArray<NSString *> *lines = [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet];
     NSCharacterSet *trim = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+    NSRegularExpression *numbering = [NSRegularExpression regularExpressionWithPattern:@"^\\s*(?:(?:[-*•]+)\\s*|(?:\\d{1,3}[.)])\\s*)" options:0 error:nil];
     for (NSString *raw in lines) {
         NSString *line = [raw stringByTrimmingCharactersInSet:trim];
         if (!line.length) continue;
-        while (line.length && [[NSCharacterSet characterSetWithCharactersInString:@"0123456789.):-•* "] characterIsMember:[line characterAtIndex:0]]) {
-            line = [[line substringFromIndex:1] stringByTrimmingCharactersInSet:trim];
+        line = [numbering stringByReplacingMatchesInString:line options:0 range:NSMakeRange(0, line.length) withTemplate:@""];
+        for (NSString *prefix in @[@"Track:", @"Song:", @"Title:"]) {
+            if ([line.lowercaseString hasPrefix:prefix.lowercaseString]) {
+                line = [[line substringFromIndex:prefix.length] stringByTrimmingCharactersInSet:trim];
+                break;
+            }
         }
-        NSRange split = [line rangeOfString:@" — "];
-        if (split.location == NSNotFound) split = [line rangeOfString:@" - "];
-        if (split.location == NSNotFound) split = [line rangeOfString:@" by " options:NSCaseInsensitiveSearch];
+        NSArray<NSString *> *separators = @[@" | ", @" — ", @" – ", @" —", @" - ", @" by ", @"\t"];
+        NSRange split = NSMakeRange(NSNotFound, 0);
+        for (NSString *separator in separators) {
+            split = [line rangeOfString:separator options:[separator isEqualToString:@" by "] ? NSCaseInsensitiveSearch : 0];
+            if (split.location != NSNotFound) break;
+        }
         if (split.location == NSNotFound) continue;
         NSString *title = [[line substringToIndex:split.location] stringByTrimmingCharactersInSet:trim];
         NSString *artist = [[line substringFromIndex:NSMaxRange(split)] stringByTrimmingCharactersInSet:trim];
-        if (title.length && artist.length) [tracks addObject:@{@"title":title, @"artist":artist}];
+        if ([title hasPrefix:@"**"] && [title hasSuffix:@"**"] && title.length > 4) title = [title substringWithRange:NSMakeRange(2, title.length - 4)];
+        if ([artist hasPrefix:@"**"] && [artist hasSuffix:@"**"] && artist.length > 4) artist = [artist substringWithRange:NSMakeRange(2, artist.length - 4)];
+        if (!title.length || !artist.length || title.length > 160 || artist.length > 120) continue;
+        NSString *key = [NSString stringWithFormat:@"%@|%@", title.lowercaseString, artist.lowercaseString];
+        if ([seen containsObject:key]) continue;
+        [seen addObject:key];
+        [tracks addObject:@{@"title":title, @"artist":artist}];
         if (tracks.count >= 200) break;
     }
     return tracks;
@@ -1071,10 +1086,17 @@ static void SGNOVACreatePlaylistForMood(NSString *title, NSString *mood, NSInteg
     NSString *djPrompt = [NSUserDefaults.standardUserDefaults stringForKey:SGNOVACustomPromptKey] ?: @"";
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSString *prompt = [NSString stringWithFormat:
-            @"Create a carefully sequenced Spotify playlist for this request: %@. DJ style instructions: %@. Return exactly %ld real, released songs. Use one line per song in this exact format: Song Title — Artist. No numbering, no introduction, no commentary, no markdown. Mix recognizable songs with discoveries, vary artists, avoid duplicates, and make the sequence flow naturally. Do not invent songs.", mood, djPrompt.length ? djPrompt : @"Balance energy, flow, and variety.", (long)requestedCount];
-        NSInteger tokenBudget = MIN(3400, MAX(240, requestedCount * 16 + 100));
+            @"Build a Spotify playlist for: %@. DJ instructions: %@. Output only song rows, one per line, using exactly TITLE | ARTIST. Give real released songs only, no explanations, headings, markdown, or extra text. Use different artists, avoid duplicates, and sequence the songs to fit the mood. Aim for %ld songs.", mood, djPrompt.length ? djPrompt : @"Balance energy, flow, and variety.", (long)requestedCount];
+        NSInteger tokenBudget = MIN(768, MAX(384, requestedCount * 22 + 120));
         NSString *raw = SGNOVAEngineGenerate(prompt, tokenBudget);
         NSArray *tracks = SGNOVATracksFromText(raw ?: @"");
+        if (tracks.count < 3) {
+            NSString *retryPrompt = [NSString stringWithFormat:
+                @"Return a plain text tracklist for %@. Each line must be exactly Song Title | Artist Name. Output at least 15 real songs. No intro, no bullets, no explanations.", mood];
+            NSString *retryRaw = SGNOVAEngineGenerate(retryPrompt, 768);
+            NSArray *retryTracks = SGNOVATracksFromText(retryRaw ?: @"");
+            if (retryTracks.count > tracks.count) tracks = retryTracks;
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             if (tracks.count < 3) { SGNOVASetStatus(@"Playlist curation failed", 0.0); completion(nil, @"NOVA could not produce enough valid song and artist pairs. Try a more specific mood."); return; }
             SGSpclientHeaders(^(NSDictionary<NSString *, NSString *> *headers) {
