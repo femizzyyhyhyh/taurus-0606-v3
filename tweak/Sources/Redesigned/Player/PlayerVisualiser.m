@@ -255,7 +255,19 @@ static CAGradientLayer *fill(CAShapeLayer *shape) {
     _backShape.frame = bounds;
     _frontShape.frame = bounds;
     _pulseLayer.frame = bounds;
-    _laserShape.frame = bounds;
+    // Never assign frame to a layer while its transform is continuously animated.
+    // Update bounds/position only when the actual layout geometry changes, with
+    // implicit actions disabled so rotation keeps its presentation transform.
+    CGSize laserSize = bounds.size;
+    CGPoint laserPosition = CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds));
+    if (!CGSizeEqualToSize(_laserShape.bounds.size, laserSize) ||
+        !CGPointEqualToPoint(_laserShape.position, laserPosition)) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        _laserShape.bounds = (CGRect){CGPointZero, laserSize};
+        _laserShape.position = laserPosition;
+        [CATransaction commit];
+    }
     [self rebuildLaserPathIfNeeded];
     [self draw];
 }
