@@ -972,7 +972,7 @@ static void SGNOVAInternalAddTrackBatches(NSString *playlistID, NSArray<NSString
     }
     NSUInteger count = MIN((NSUInteger)100, uris.count - offset);
     NSArray *batch = [uris subarrayWithRange:NSMakeRange(offset, count)];
-    NSData *operation = SGNOVAAddTracksOperation(batch, 0);
+    NSData *operation = SGNOVAAddTracksOperation(batch, offset);
     NSString *username = SGNOVAPlaylistUsernameFromHeaders(headers);
     NSData *body = SGNOVAPlaylistChangeBody(revision, @[operation], username);
     NSString *host = SGNOVAInternalSpclientHost(headers);
