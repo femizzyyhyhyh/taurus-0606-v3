@@ -340,7 +340,8 @@ static CAGradientLayer *fill(CAShapeLayer *shape) {
             [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
             _last = 0;
         }
-        float most = _idle ? 4 : SGRReduceMotion() ? 15 : 60;
+        BOOL laserShow = [SGRPlayerLiveVisualsMode() isEqualToString:@"Laser Show"];
+        float most = _idle ? 4 : (SGRReduceMotion() && !laserShow ? 15 : 60);
         _link.preferredFrameRateRange = CAFrameRateRangeMake(most, most, most);
     } else if (_link) {
         [_link invalidate];
