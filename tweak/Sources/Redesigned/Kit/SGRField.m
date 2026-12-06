@@ -70,6 +70,7 @@ static const CGFloat kLyricsBlur = 0.3;
     SGRFluidLayer *_fluidLayer;
     BOOL _watching;
     BOOL _covered;
+    BOOL _artworkSuppressed;
     UIColor *_color;
     UIColor *_preferred;   // the page's own colour, made fit; wins over the artwork's
     UIImage *_image;
@@ -153,6 +154,21 @@ static const CGFloat kLyricsBlur = 0.3;
     return _color;
 }
 
+- (void)setArtworkSuppressed:(BOOL)suppressed {
+    if (_artworkSuppressed == suppressed) return;
+    _artworkSuppressed = suppressed;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _solid.backgroundColor = (suppressed ? UIColor.blackColor : _color).CGColor;
+    _black.hidden = suppressed || _fills || _fluid || _flows;
+    _backdrop.hidden = suppressed || _showsBackdrop == NO || _flows || _fluid || _fills;
+    _fillBackground.hidden = suppressed || !_fills || _fluid || _flows;
+    _fill.hidden = suppressed || !_fills || _fluid || _flows || !_image.CGImage;
+    if (_flow) _flow.hidden = suppressed || !_flows;
+    if (_fluidLayer) _fluidLayer.hidden = suppressed || !_fluid || _covered;
+    [CATransaction commit];
+}
+
 - (CGFloat)backdropHeightNow {
     return _backdropHeight > 0 ? _backdropHeight : windowHeight(self);
 }
@@ -212,12 +228,12 @@ static const CGFloat kLyricsBlur = 0.3;
         [self.layer insertSublayer:_fluidLayer above:_solid];
     }
     // The fluid field is the whole picture, as the moving one is.
-    _fluidLayer.hidden = !fluid || _covered;
+    _fluidLayer.hidden = _artworkSuppressed || !fluid || _covered;
     _fluidLayer.opacity = (float)_fluidOpacity;
-    _black.hidden = fluid || _flows || _fills;
-    _backdrop.hidden = fluid || _flows || _fills;
-    _fillBackground.hidden = !_fills || fluid || _flows;
-    _fill.hidden = fluid || _flows || !_fills || !_image.CGImage;
+    _black.hidden = _artworkSuppressed || fluid || _flows || _fills;
+    _backdrop.hidden = _artworkSuppressed || fluid || _flows || _fills;
+    _fillBackground.hidden = _artworkSuppressed || !_fills || fluid || _flows;
+    _fill.hidden = _artworkSuppressed || fluid || _flows || !_fills || !_image.CGImage;
     if (fluid && _image) [_fluidLayer setArtwork:_image animated:NO];
     [self watch];
     [self updateMotion];
@@ -234,11 +250,11 @@ static const CGFloat kLyricsBlur = 0.3;
         [self.layer insertSublayer:_flow above:_solid];
     }
     // The moving field is the whole picture: no still backdrop over it, no fade to black under it.
-    _black.hidden = flows || _fluid || _fills;
-    _backdrop.hidden = flows || _fluid || _fills;
-    _fillBackground.hidden = !_fills || flows || _fluid;
-    _fill.hidden = flows || _fluid || !_fills || !_image.CGImage;
-    if (!flows) _flow.hidden = YES;
+    _black.hidden = _artworkSuppressed || flows || _fluid || _fills;
+    _backdrop.hidden = _artworkSuppressed || flows || _fluid || _fills;
+    _fillBackground.hidden = _artworkSuppressed || !_fills || flows || _fluid;
+    _fill.hidden = _artworkSuppressed || flows || _fluid || !_fills || !_image.CGImage;
+    if (!flows || _artworkSuppressed) _flow.hidden = YES;
     [self watch];
     [self updateMotion];
     [self setNeedsLayout];
@@ -288,10 +304,10 @@ static const CGFloat kLyricsBlur = 0.3;
     if (fills == _fills) return;
     _fills = fills;
     if (fills) _fillBackground.backgroundColor = _color.CGColor;
-    _black.hidden = fills || _fluid || _flows;
-    _backdrop.hidden = fills || _fluid || _flows;
-    _fillBackground.hidden = !fills || _fluid || _flows;
-    _fill.hidden = !fills || _fluid || _flows || !_image.CGImage;
+    _black.hidden = _artworkSuppressed || fills || _fluid || _flows;
+    _backdrop.hidden = _artworkSuppressed || fills || _fluid || _flows;
+    _fillBackground.hidden = _artworkSuppressed || !fills || _fluid || _flows;
+    _fill.hidden = _artworkSuppressed || !fills || _fluid || _flows || !_image.CGImage;
     [self applyLyricsBlurAnimated:NO];
 }
 
@@ -321,7 +337,7 @@ static const CGFloat kLyricsBlur = 0.3;
     _covered = covered;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    _fluidLayer.hidden = !_fluid || covered;
+    _fluidLayer.hidden = _artworkSuppressed || !_fluid || covered;
     [CATransaction commit];
 }
 
@@ -365,7 +381,7 @@ static const CGFloat kLyricsBlur = 0.3;
 }
 
 - (void)applyColor:(UIColor *)color animated:(BOOL)animated {
-    if (!color || CGColorEqualToColor(color.CGColor, _color.CGColor)) return;
+    if (_artworkSuppressed || !color || CGColorEqualToColor(color.CGColor, _color.CGColor)) return;
     CALayer *shown = _solid.presentationLayer ?: _solid;
     id from = (__bridge id)shown.backgroundColor;
     _color = color;
@@ -422,7 +438,7 @@ static const CGFloat kLyricsBlur = 0.3;
     _image = image;
     _identity = [identity copy];
     _fill.contents = (__bridge id)image.CGImage;
-    _fill.hidden = !_fills || _fluid || _flows || !image.CGImage;
+    _fill.hidden = _artworkSuppressed || !_fills || _fluid || _flows || !image.CGImage;
     [self readPaletteForImage:image animated:animated];
 }
 
@@ -434,7 +450,7 @@ static const CGFloat kLyricsBlur = 0.3;
     _read = YES;
     if (_flows && palette.flowColors) {
         [_flow setColors:palette.flowColors animated:animated && !_flow.hidden];
-        _flow.hidden = NO;
+        _flow.hidden = _artworkSuppressed;
         [self updateMotion];
         // Past the moving field's edges (the pull that dismisses the player) the colour under it goes on.
         [self applyColor:_preferred ?: _flow.baseColor animated:animated];

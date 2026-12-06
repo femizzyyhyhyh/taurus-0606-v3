@@ -656,6 +656,7 @@ void SGRPlayerVisualiserUpdate(void) {
     SGRArtworkField *field = SGRPlayerField();
     BOOL liveVisuals = ![SGRPlayerLiveVisualsMode() isEqualToString:@"Off"];
     BOOL wanted = field && ((SGRPlayerVisualizerBackgroundSelected() && !SGRPlayerMotionShowing()) || liveVisuals);
+    if (field) field.artworkSuppressed = [SGRPlayerLiveVisualsMode() isEqualToString:@"Laser Show"];
     if (!wanted) {
         SGRVisualiserView *old = sg_view;
         sg_view = nil;
@@ -665,6 +666,7 @@ void SGRPlayerVisualiserUpdate(void) {
     }
     BOOL made = !sg_view;
     if (made) sg_view = [[SGRVisualiserView alloc] initWithFrame:CGRectZero];
+    field.artworkSuppressed = [SGRPlayerLiveVisualsMode() isEqualToString:@"Laser Show"];
     layOut(field);
     if (made) {
         BOOL blurred = SGRPlayerLyricsOpen() && SGRPlayerMotionLyricsBlurEnabled();
