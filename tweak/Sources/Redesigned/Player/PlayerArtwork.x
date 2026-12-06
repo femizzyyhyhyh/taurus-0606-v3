@@ -374,11 +374,6 @@ static void watchHold(UIView *tilt) {
     plate.alpha = (mp3Style || appleMusicStyle) ? 0.0 : 1.0;
     cover.hidden = sg_liveVisualsCoverHidden;
     plate.hidden = sg_liveVisualsCoverHidden;
-    if (sg_coverHidden && showingTilt() == tilt) {
-        cover.alpha = 0;
-        sg_hiddenCover = cover;
-        sg_hiddenPlate = plate;
-    }
     // The same value an animation in flight is heading to, so a layout pass never cuts one short.
     scaleCover(tilt, currentScale());
     syncLocalCanvasOnCover(cover, coverRadius);
