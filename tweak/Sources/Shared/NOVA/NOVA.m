@@ -358,6 +358,7 @@ static void SGNOVAScrollToBottom(UITableView *table, NSUInteger count) {
     UIView *_composer;
     NSLayoutConstraint *_composerBottom;
     BOOL _generating;
+    BOOL _creatingPlaylist;
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -572,7 +573,7 @@ static void SGNOVAScrollToBottom(UITableView *table, NSUInteger count) {
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     SGNOVAMessageCell *cell = [tableView dequeueReusableCellWithIdentifier:@"message" forIndexPath:indexPath];
-    if (indexPath.row >= SGNOVALoadMessages().count) [cell configureWithText:[SGNOVACurrentStatus containsString:@"creating"] ? @"NOVA is creating your playlist and matching tracks in Spotify..." : @"NOVA is thinking..." outgoing:NO];
+    if (indexPath.row >= SGNOVALoadMessages().count) [cell configureWithText:_creatingPlaylist ? @"NOVA is creating your playlist and matching tracks in Spotify..." : @"NOVA is thinking..." outgoing:NO];
     else {
         NSDictionary *message = SGNOVAMessages[indexPath.row];
         [cell configureWithText:message[@"text"] outgoing:[message[@"role"] isEqualToString:@"user"]];
@@ -637,11 +638,13 @@ static void SGNOVAScrollToBottom(UITableView *table, NSUInteger count) {
         if (parsed >= 3) requested = MIN(200, parsed);
     }
     NSString *title = @"NOVA Mix";
+    _creatingPlaylist = YES;
     [_table reloadData];
     SGNOVAScrollToBottom(_table, SGNOVAMessages.count + 1);
     SGNOVASetStatus(@"NOVA is creating your playlist", 0.0);
     SGNOVACreatePlaylistForMood(title, request, requested, ^(NSString *link, NSString *error) {
         self->_generating = NO;
+        self->_creatingPlaylist = NO;
         self->_send.enabled = YES;
         NSString *reply = error ?: [NSString stringWithFormat:@"Your %@-song playlist is ready in Spotify.\\n%@", @(requested), link ?: @""];
         [SGNOVALoadMessages() addObject:@{@"role":@"nova", @"text":reply}];
