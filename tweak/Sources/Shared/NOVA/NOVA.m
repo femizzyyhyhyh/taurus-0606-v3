@@ -1018,10 +1018,6 @@ static void SGNOVACreateSpotifyPlaylist(NSString *title, NSString *description, 
     if (uris.count < 3) { completion(nil, @"NOVA matched fewer than three Spotify tracks. Try a different request."); return; }
     NSString *playlistID = SGNOVAPlaylistID();
     NSString *username = SGNOVAPlaylistUsernameFromHeaders(headers);
-    if (!username.length) {
-        completion(nil, @"Taurus is still identifying your Spotify account. Open Your Library once, then retry playlist creation.");
-        return;
-    }
     NSData *operation = SGNOVACreatePlaylistOperation(title, description);
     const uint8_t rootRevisionBytes[] = {0, 0, 0, 0, 'r', 'o', 'o', 't'};
     NSData *rootRevision = [NSData dataWithBytes:rootRevisionBytes length:sizeof(rootRevisionBytes)];
