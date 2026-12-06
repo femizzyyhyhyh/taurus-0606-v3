@@ -11,17 +11,28 @@ static struct llama_model *SGNOVAModel = NULL;
 static struct llama_context *SGNOVAContext = NULL;
 static dispatch_queue_t SGNOVAEngineQueue;
 
-static void SGNOVABatchSetTokens(llama_batch_ext *batch,
-                                 const llama_token *tokens,
-                                 int32_t count,
-                                 llama_pos startPosition) {
+static BOOL SGNOVABatchSetTokens(llama_batch_ext *batch,
+                                  const llama_token *tokens,
+                                  int32_t count,
+                                  int32_t capacity,
+                                  llama_pos startPosition) {
+    if (!batch || !tokens || count <= 0 || count > capacity) return NO;
+
     llama_batch_ext_clear(batch);
     for (int32_t i = 0; i < count; ++i) {
         const int32_t index = llama_batch_ext_add_token(batch, 0, tokens[i]);
+        if (index < 0 || index >= count) {
+            llama_batch_ext_clear(batch);
+            return NO;
+        }
         const llama_pos position = startPosition + i;
         llama_batch_ext_set_pos(batch, index, &position);
     }
-    if (count > 0) llama_batch_ext_set_output_logits(batch, count - 1, true);
+
+    // The sampler needs logits for the final token in the most recently
+    // processed batch. Keep this output flag on every chunk.
+    llama_batch_ext_set_output_logits(batch, count - 1, true);
+    return YES;
 }
 
 BOOL SGNOVAEngineInitialize(void) {
@@ -142,9 +153,26 @@ NSString *SGNOVAEngineGenerate(NSString *prompt, NSInteger maxTokens) {
 
         std::string output;
         bool success = true;
-        SGNOVABatchSetTokens(batch, promptTokens.data(), tokenCount, 0);
-        if (llama_process(SGNOVAContext, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) {
+        const int32_t batchCapacity = (int32_t)llama_n_batch(SGNOVAContext);
+        if (batchCapacity <= 0) {
             success = false;
+        }
+
+        // llama_batch_ext capacity is bounded by llama_n_batch(). Chat history
+        // and playlist prompts can exceed that limit, so evaluate the prompt
+        // in consecutive chunks instead of silently overflowing one batch.
+        for (int32_t offset = 0; success && offset < tokenCount; ) {
+            const int32_t chunkCount = std::min(batchCapacity, tokenCount - offset);
+            if (!SGNOVABatchSetTokens(batch, promptTokens.data() + offset,
+                                      chunkCount, batchCapacity, offset)) {
+                success = false;
+                break;
+            }
+            if (llama_process(SGNOVAContext, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) {
+                success = false;
+                break;
+            }
+            offset += chunkCount;
         }
 
         llama_pos position = tokenCount;
@@ -162,7 +190,10 @@ NSString *SGNOVAEngineGenerate(NSString *prompt, NSInteger maxTokens) {
             }
             if (pieceLength > 0) output.append(piece.data(), (size_t)pieceLength);
 
-            SGNOVABatchSetTokens(batch, &token, 1, position++);
+            if (!SGNOVABatchSetTokens(batch, &token, 1, batchCapacity, position++)) {
+                success = false;
+                break;
+            }
             if (llama_process(SGNOVAContext, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) {
                 success = false;
                 break;
