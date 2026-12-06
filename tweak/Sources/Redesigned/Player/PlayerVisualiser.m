@@ -81,6 +81,9 @@ static NSDictionary *noActions(void) {
     float _front[kBands], _back[kBands], _peak;
     uint64_t _generation;
     CFTimeInterval _fresh, _last;
+    float _pulseEnvelope, _lastBass;
+    CGPathRef _laserBasePath;
+    CGSize _laserPathSize;
     NSUInteger _palette;
     NSString *_style;
 }
@@ -173,6 +176,7 @@ static CAGradientLayer *fill(CAShapeLayer *shape) {
 - (void)dealloc {
     [NSNotificationCenter.defaultCenter removeObserver:self];
     [_link invalidate];
+    if (_laserBasePath) CGPathRelease(_laserBasePath);
 }
 
 - (void)liveVisualsChanged {
@@ -193,7 +197,6 @@ static CAGradientLayer *fill(CAShapeLayer *shape) {
 - (void)updateBlurOpacity {
     CGFloat opacity = MIN(100, MAX(0, SGInt(SGRKeyPlayerVisualiserBlurOpacity, 100))) / 100.0;
     _lyricsBlurAnimator = setBlurIntensity(_lyricsBlur, _lyricsBlurAnimator, _lyricsRequested ? opacity : 0);
-    if (_reading) needReader(NO);
 }
 
 #pragma mark - color
@@ -249,6 +252,7 @@ static CAGradientLayer *fill(CAShapeLayer *shape) {
     _frontShape.frame = bounds;
     _pulseLayer.frame = bounds;
     _laserShape.frame = bounds;
+    [self rebuildLaserPathIfNeeded];
     [self draw];
 }
 
@@ -379,6 +383,10 @@ static float ease(float value, float target, double dt, double up, double down) 
         _front[band] = ease(_front[band], target, dt, still ? kStillEase : kFrontUp, still ? kStillEase : kFrontDown);
         _back[band] = ease(_back[band], target, dt, still ? kStillEase : kBackUp, still ? kStillEase : kBackDown);
     }
+    float bass = (_front[0] + _front[1] + _front[2]) / 3.0f;
+    float onset = MAX(0.0f, bass - _lastBass);
+    _lastBass = bass;
+    _pulseEnvelope = MAX(_pulseEnvelope * expf(-(float)dt / 0.19f), MIN(1.0f, bass * 0.42f + onset * 1.8f));
     [self draw];
     BOOL idle = silent && self.settled && ![self nebulaDrifting];
     if (idle && !_idle) {
@@ -506,6 +514,37 @@ static void shapeNebula(CAShapeLayer *layer, const float *bands, CGFloat width, 
     CGPathRelease(path);
 }
 
+- (void)rebuildLaserPathIfNeeded {
+    CGSize size = self.bounds.size;
+    if (size.width <= 0 || size.height <= 0 || CGSizeEqualToSize(size, _laserPathSize)) return;
+    if (_laserBasePath) CGPathRelease(_laserBasePath);
+    _laserPathSize = size;
+    CGFloat w = size.width, h = size.height;
+    CGFloat cx = w * 0.5, cy = h * 0.43;
+    CGMutablePathRef path = CGPathCreateMutable();
+    // Cache the geometry once per layout. Per-frame work only transforms this path.
+    for (int ring = 0; ring < 5; ring++) {
+        CGFloat depth = (ring + 1) / 5.0;
+        CGFloat rw = w * (0.10 + depth * 0.25);
+        CGFloat rh = h * (0.07 + depth * 0.22);
+        CGPoint corners[4] = {
+            CGPointMake(cx - rw, cy - rh), CGPointMake(cx + rw, cy - rh),
+            CGPointMake(cx + rw, cy + rh), CGPointMake(cx - rw, cy + rh)
+        };
+        CGPathMoveToPoint(path, NULL, corners[0].x, corners[0].y);
+        for (int j = 1; j < 4; j++) CGPathAddLineToPoint(path, NULL, corners[j].x, corners[j].y);
+        CGPathCloseSubpath(path);
+    }
+    CGFloat reach = MIN(w, h) * 0.62;
+    for (int beam = 0; beam < 12; beam++) {
+        CGFloat angle = (CGFloat)(2.0 * M_PI * beam / 12.0);
+        CGPathMoveToPoint(path, NULL, cx, cy);
+        CGPathAddLineToPoint(path, NULL, cx + cos(angle) * reach, cy + sin(angle) * reach);
+    }
+    _laserBasePath = CGPathCreateCopy(path);
+    CGPathRelease(path);
+}
+
 - (void)draw {
     CGRect bounds = self.bounds;
     if (bounds.size.width <= 0) return;
@@ -557,52 +596,31 @@ static void shapeNebula(CAShapeLayer *layer, const float *bands, CGFloat width, 
 
     // Live Visuals are a separate transparent overlay; they never replace the selected background.
     if (flashing) {
-        _laserShape.path = nil;
-        float bass = (_front[0] + _front[1] + _front[2]) / 3.0f;
-        float cap = SGRReduceMotion() ? 0.035f : 0.12f;
-        _pulseLayer.opacity = (float)MIN(cap, 0.012f + bass * cap);
-        CGFloat hue = fmod(CACurrentMediaTime() * 0.035, 1.0);
-        _pulseLayer.backgroundColor = [UIColor colorWithHue:hue saturation:0.62 brightness:0.95 alpha:1].CGColor;
+        float cap = SGRReduceMotion() ? 0.10f : 0.30f;
+        _pulseLayer.opacity = MIN(cap, _pulseEnvelope * cap);
+        CGFloat hue = fmod(CACurrentMediaTime() * 0.045, 1.0);
+        _pulseLayer.backgroundColor = [UIColor colorWithHue:hue saturation:0.72 brightness:1 alpha:1].CGColor;
     } else {
         _pulseLayer.opacity = 0;
     }
 
     if (laserShow) {
-        CGFloat w = bounds.size.width, h = bounds.size.height;
-        CGFloat cx = w * 0.5, cy = h * 0.43;
         CGFloat energy = MIN(1.0, MAX(0.0, (_front[0] + _front[1] + _front[2] + _front[3]) * 0.25));
-        CGFloat spread = 0.22 + energy * 0.16;
-        CGFloat rotation = CACurrentMediaTime() * (0.22 + energy * 0.5);
-        CGMutablePathRef laser = CGPathCreateMutable();
-        for (int ring = 0; ring < 5; ring++) {
-            CGFloat depth = (ring + 1) / 5.0;
-            CGFloat rw = w * (0.10 + depth * spread);
-            CGFloat rh = h * (0.07 + depth * 0.22);
-            CGFloat angle = rotation * (ring % 2 ? -0.55 : 0.55) + ring * 0.16;
-            CGPoint corners[4] = {
-                CGPointMake(cx + cos(angle) * -rw - sin(angle) * -rh, cy + sin(angle) * -rw + cos(angle) * -rh),
-                CGPointMake(cx + cos(angle) * rw - sin(angle) * -rh, cy + sin(angle) * rw + cos(angle) * -rh),
-                CGPointMake(cx + cos(angle) * rw - sin(angle) * rh, cy + sin(angle) * rw + cos(angle) * rh),
-                CGPointMake(cx + cos(angle) * -rw - sin(angle) * rh, cy + sin(angle) * -rw + cos(angle) * rh)
-            };
-            CGPathMoveToPoint(laser, NULL, corners[0].x, corners[0].y);
-            for (int j = 1; j < 4; j++) CGPathAddLineToPoint(laser, NULL, corners[j].x, corners[j].y);
-            CGPathCloseSubpath(laser);
-        }
-        for (int beam = 0; beam < 12; beam++) {
-            CGFloat angle = rotation * 0.7 + (CGFloat)(2.0 * M_PI * beam / 12.0);
-            CGFloat reach = MIN(w, h) * (0.22 + energy * 0.20);
-            CGPathMoveToPoint(laser, NULL, cx, cy);
-            CGPathAddLineToPoint(laser, NULL, cx + cos(angle) * reach * 1.8, cy + sin(angle) * reach);
-        }
-        _laserShape.path = laser;
-        CGPathRelease(laser);
-        CGFloat hue = fmod(CACurrentMediaTime() * 0.055, 1.0);
-        _laserShape.strokeColor = [UIColor colorWithHue:hue saturation:0.92 brightness:1 alpha:0.94].CGColor;
-        _laserShape.shadowColor = _laserShape.strokeColor;
-        _laserShape.lineWidth = 1.0 + energy * 1.2;
+        CGFloat time = CACurrentMediaTime();
+        CGFloat rotation = time * 0.42 + energy * 0.12;
+        CGFloat scale = 0.92 + energy * 0.18;
+        _laserShape.path = _laserBasePath;
+        _laserShape.transform = CATransform3DConcat(CATransform3DMakeRotation(rotation, 0, 0, 1),
+                                                     CATransform3DMakeScale(scale, scale, 1));
+        _laserShape.opacity = 0.45f + energy * 0.55f;
+        CGFloat hue = fmod(time * 0.075, 1.0);
+        _laserShape.strokeColor = [UIColor colorWithHue:hue saturation:0.96 brightness:1 alpha:0.98].CGColor;
+        _laserShape.shadowOpacity = 0;
+        _laserShape.lineWidth = 1.35 + energy * 0.7;
     } else {
         _laserShape.path = nil;
+        _laserShape.transform = CATransform3DIdentity;
+        _laserShape.opacity = 0;
     }
     [CATransaction commit];
 }
