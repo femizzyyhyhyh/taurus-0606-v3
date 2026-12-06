@@ -934,7 +934,7 @@ static void SGNOVACreatePlaylistForMood(NSString *title, NSString *mood, NSInteg
             NSMutableArray *uris = [NSMutableArray array];
             SGNOVASearchPlaylistTrack(tracks, 0, uris, authorization, ^(NSArray *found, NSString *error) {
                 if (error) { completion(nil, error); return; }
-                if (found.count < 3) { completion(nil, @"Spotify could only match a few of NOVA's song picks. Try another playlist description."); return; }
+                if (found.count < 3) { completion(nil, @"Spotify could not find enough matching songs. Try a different playlist description."); return; }
                 SGNOVACreateSpotifyPlaylist(title, [NSString stringWithFormat:@"Curated by NOVA for: %@", mood], found, authorization, completion);
             });
         });
