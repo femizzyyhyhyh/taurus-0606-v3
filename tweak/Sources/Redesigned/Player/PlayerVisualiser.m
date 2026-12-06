@@ -554,7 +554,7 @@ static void shapeNebula(CAShapeLayer *layer, const float *bands, CGFloat width, 
     NSString *style = _style ?: @"Hills";
     BOOL visualizerBackground = SGRPlayerVisualizerBackgroundSelected();
     NSString *liveMode = SGRPlayerLiveVisualsMode();
-    BOOL flashing = [liveMode isEqualToString:@"Flashing Screen"];
+    BOOL flashing = [liveMode isEqualToString:@"Flashing Lights"] || [liveMode isEqualToString:@"Flashing Screen"];
     BOOL laserShow = [liveMode isEqualToString:@"Laser Show"];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -596,7 +596,7 @@ static void shapeNebula(CAShapeLayer *layer, const float *bands, CGFloat width, 
 
     // Live Visuals are a separate transparent overlay; they never replace the selected background.
     if (flashing) {
-        float cap = SGRReduceMotion() ? 0.10f : 0.30f;
+        float cap = SGRReduceMotion() ? 0.14f : 0.52f;
         _pulseLayer.opacity = MIN(cap, _pulseEnvelope * cap);
         CGFloat hue = fmod(CACurrentMediaTime() * 0.045, 1.0);
         _pulseLayer.backgroundColor = [UIColor colorWithHue:hue saturation:0.72 brightness:1 alpha:1].CGColor;
