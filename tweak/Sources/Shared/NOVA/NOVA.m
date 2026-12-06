@@ -451,7 +451,6 @@ static void SGNOVAScrollToBottom(UITableView *table, NSUInteger count) {
         quick.titleLabel.textAlignment = NSTextAlignmentCenter;
         quick.titleLabel.adjustsFontSizeToFitWidth = YES;
         quick.titleLabel.minimumScaleFactor = 0.8;
-        quick.contentEdgeInsets = UIEdgeInsetsMake(0, 6, 0, 6);
         quick.backgroundColor = [UIColor colorWithWhite:1 alpha:0.075];
         quick.layer.cornerRadius = 14;
         quick.layer.borderWidth = 1;
