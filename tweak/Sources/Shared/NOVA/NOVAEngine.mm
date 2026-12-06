@@ -52,11 +52,11 @@ BOOL SGNOVAEngineLoadModelAtPath(const char *path) {
 
         struct llama_context_params contextParams = llama_context_default_params();
         // LFM2.5-1.2B is memory-heavy on older iPhones; use a smaller context and batch.
-        contextParams.n_ctx = 4096;
-        contextParams.n_batch = 256;
+        contextParams.n_ctx = 2048;
+        contextParams.n_batch = 128;
         contextParams.n_ubatch = 64;
-        contextParams.n_threads = 3;
-        contextParams.n_threads_batch = 3;
+        contextParams.n_threads = 2;
+        contextParams.n_threads_batch = 2;
         contextParams.offload_kqv = false;
 
         SGNOVAContext = llama_init_from_model(SGNOVAModel, contextParams);
@@ -122,8 +122,9 @@ NSString *SGNOVAEngineGenerate(NSString *prompt, NSInteger maxTokens) {
         if (tokenCount <= 0) return;
         promptTokens.resize((size_t)tokenCount);
 
-        const int32_t generationLimit = (int32_t)std::max<NSInteger>(1, std::min<NSInteger>(maxTokens, 3800));
-        if (tokenCount + generationLimit >= (int32_t)llama_n_ctx(SGNOVAContext)) return;
+        const int32_t availableTokens = (int32_t)llama_n_ctx(SGNOVAContext) - tokenCount - 8;
+        if (availableTokens <= 0) return;
+        const int32_t generationLimit = (int32_t)std::min<NSInteger>(std::max<NSInteger>(1, maxTokens), std::min<int32_t>(768, availableTokens));
 
         llama_memory_clear(llama_get_memory(SGNOVAContext), true);
         llama_batch_ext *batch = llama_batch_ext_init(SGNOVAContext);
