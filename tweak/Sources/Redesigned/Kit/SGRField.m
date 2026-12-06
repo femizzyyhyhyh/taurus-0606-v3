@@ -365,7 +365,7 @@ static const CGFloat kLyricsBlur = 0.3;
     if (!_flow && !_fluidLayer) return;
     // A locked phone keeps the player in its window, so being in front counts as much as being in one.
     BOOL front = UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
-    BOOL may = self.window && front && !SGRPlayerIsTransitioning() && !SGRReduceMotion()
+    BOOL may = self.window && front && !_artworkSuppressed && !SGRPlayerIsTransitioning() && !SGRReduceMotion()
             && !NSProcessInfo.processInfo.lowPowerModeEnabled && !_motionHeld;
     _fluidLayer.moving = may && _fluid;
     BOOL moving = may && _flows && !_flow.hidden;
@@ -457,7 +457,7 @@ static const CGFloat kLyricsBlur = 0.3;
         [self didColor];
         return;
     }
-    if (_showsBackdrop && !_flows && !_fluid && !_fills && palette.backdrop) {
+    if (!_artworkSuppressed && _showsBackdrop && !_flows && !_fluid && !_fills && palette.backdrop) {
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         if (animated) {
