@@ -56,7 +56,7 @@ static NSDictionary *noActions(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSNull *off = NSNull.null;
-        none = @{@"bounds": off, @"position": off, @"frame": off, @"path": off, @"colors": off, @"transform": off};
+        none = @{@"bounds": off, @"position": off, @"frame": off, @"path": off, @"colors": off, @"locations": off, @"transform": off};
     });
     return none;
 }
@@ -288,6 +288,12 @@ static CAGradientLayer *fill(CAShapeLayer *shape) {
             _laserFadeMask.frame = (CGRect){CGPointZero, laserSize};
         [CATransaction commit];
     }
+    // The artwork field grows beyond the visible player by its bleed inset. Keep
+    // the fade tied to the visible screen height, not that expanded backing view,
+    // so the laser geometry fades out before the timer and transport controls.
+    CGFloat stageHeight = _screenHeight > 0 ? MIN(_screenHeight, bounds.size.height) : bounds.size.height;
+    CGFloat stageRatio = stageHeight / MAX(bounds.size.height, 1.0);
+    _laserFadeMask.locations = @[@0.0, @(stageRatio * 0.70), @(stageRatio * 0.94)];
     [self rebuildLaserPathIfNeeded];
     [self draw];
 }
