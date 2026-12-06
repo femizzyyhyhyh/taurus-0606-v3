@@ -551,6 +551,7 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
     return [NSUserDefaults.standardUserDefaults stringForKey:SGRKeyPlayerLiveVisuals] ?: @"Off";
   };
   liveVisuals.refreshOn = SGNotificationLiveVisualsDidChange;
+  liveVisuals.visible = ^BOOL { return YES; };
 
   SGModRow *reset = SGActionRow(@"Reset", nil, ^{
     SGRResetFluidSettings();
