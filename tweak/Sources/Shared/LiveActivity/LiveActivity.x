@@ -141,7 +141,11 @@ static void tick(void) API_AVAILABLE(ios(17.0)) {
     checkSleepTimer(player, state, trackID);
 
     NSInteger view = SGInt(SGKeyLiveActivityView, SGLiveActivityLyrics);
-    if (view == SGLiveActivityLyrics && SGAirPlayOutputActive() && !SGFlag(SGKeyAirPlayLyricsEnabled, YES)) view = SGLiveActivityQueue;
+    if (view == SGLiveActivityLyrics &&
+        ((SGAirPlayOutputActive() && !SGFlag(SGKeyAirPlayLyricsEnabled, YES)) ||
+         (SGCarPlayOutputActive() && !SGFlag(SGKeyCarPlayLyricsEnabled, YES)))) {
+        view = SGLiveActivityQueue;
+    }
     BOOL paused = state.isPaused;
     NSTimeInterval every = paused ? kPausedTick : kTick;
     if (sg_timer && sg_tickEvery != every) startTimer(every);

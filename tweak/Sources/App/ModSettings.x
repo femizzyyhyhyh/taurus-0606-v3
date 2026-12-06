@@ -696,6 +696,10 @@ static UIViewController *modSettingsPage(void) {
     airPlay.value = ^NSString *{ return SGAirPlayOutputActive() ? @"Connected" : @"Settings"; };
     airPlay.refreshOn = SGAirPlayRouteDidChangeNotification;
 
+    SGModRow *carPlay = coloredPageRow(@"CarPlay Support", @"carplay", teal, ^UIViewController *{ return SGCarPlaySettingsPage(); });
+    carPlay.value = ^NSString *{ return SGCarPlayOutputActive() ? @"Connected" : @"Settings"; };
+    carPlay.refreshOn = SGAirPlayRouteDidChangeNotification;
+
     SGModRow *flashlightSync = coloredPageRow(
         @"Flashlight Sync",
         @"flashlight.on.fill",
@@ -726,6 +730,7 @@ static UIViewController *modSettingsPage(void) {
         titleColor,
         playlistMotion,
         airPlay,
+        carPlay,
         flashlightSync,
     ]];
     if (@available(iOS 17.0, *)) {

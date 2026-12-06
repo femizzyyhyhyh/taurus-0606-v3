@@ -6,4 +6,6 @@
 #define SGKeyAirPlayShowVideoSwitch @"spotifyglass.airplay.videoSwitch"
 extern NSNotificationName const SGAirPlayRouteDidChangeNotification;
 BOOL SGAirPlayOutputActive(void);
+BOOL SGCarPlayOutputActive(void);
 UIViewController *SGAirPlaySettingsPage(void);
+UIViewController *SGCarPlaySettingsPage(void);

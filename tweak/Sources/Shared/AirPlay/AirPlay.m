@@ -14,6 +14,38 @@ BOOL SGAirPlayOutputActive(void) {
     return NO;
 }
 
+BOOL SGCarPlayOutputActive(void) {
+    for (AVAudioSessionPortDescription *output in AVAudioSession.sharedInstance.currentRoute.outputs) {
+        if ([output.portType isEqualToString:AVAudioSessionPortCarAudio]) return YES;
+    }
+    return NO;
+}
+
+UIViewController *SGCarPlaySettingsPage(void) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if ([defaults objectForKey:SGKeyCarPlayLyricsEnabled] == nil) [defaults setBool:YES forKey:SGKeyCarPlayLyricsEnabled];
+
+    SGModRow *lyrics = SGOptionRow(@"Lyrics in Live Activity",
+        @"Keep Taurus lyrics available in the Live Activity while CarPlay is connected", SGKeyCarPlayLyricsEnabled);
+    lyrics.changed = ^(BOOL on) {
+        [[NSNotificationCenter defaultCenter] postNotificationName:SGAirPlayRouteDidChangeNotification object:nil];
+    };
+
+    SGModRow *route = SGStatRow(@"Connection", ^NSString *{
+        return SGCarPlayOutputActive() ? @"CarPlay connected" : @"Not connected";
+    });
+    route.refreshOn = SGAirPlayRouteDidChangeNotification;
+
+    SGModRow *native = SGStatRow(@"Playback controls", ^NSString *{
+        return @"Spotify's native CarPlay controls";
+    });
+
+    return [[SGModPage alloc] initWithTitle:@"CarPlay Support"
+        intro:@"Taurus detects the CarPlay audio route and keeps its playback integrations aware of the connection. Spotify supplies the CarPlay dashboard and its native playback controls."
+        sections:@[SGSection(@"CarPlay behavior", @[lyrics]), SGSection(@"Connection", @[route, native])]
+        footer:@"CarPlay dashboard access, browsing, and playback controls remain provided by Spotify and iOS. Taurus does not replace Apple's CarPlay interface."];
+}
+
 UIViewController *SGAirPlaySettingsPage(void) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     if ([defaults objectForKey:SGKeyAirPlayLyricsEnabled] == nil) [defaults setBool:YES forKey:SGKeyAirPlayLyricsEnabled];
