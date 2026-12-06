@@ -865,9 +865,7 @@ static NSData *SGNOVAPlaylistChangeBody(NSData *baseRevision, NSArray<NSData *> 
     SGNOVAProtoAppendUInt(body, 4, 1);
     uint64_t nonce = 0;
     arc4random_buf(&nonce, sizeof(nonce));
-    NSMutableData *packedNonce = [NSMutableData data];
-    SGNOVAProtoAppendVarint(packedNonce, nonce);
-    SGNOVAProtoAppendBytes(body, 6, packedNonce);
+    SGNOVAProtoAppendUInt(body, 6, nonce);
     return body;
 }
 static NSString *SGNOVAPlaylistUsernameFromHeaders(NSDictionary<NSString *, NSString *> *headers) {
