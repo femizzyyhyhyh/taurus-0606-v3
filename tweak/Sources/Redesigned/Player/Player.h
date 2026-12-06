@@ -25,6 +25,7 @@ NSArray<NSString *> *SGRPlayerBackgroundNames(void);
 #define SGRKeyPlayerLyricsBlurOpacity @"spotifyglass.redesign.player.lyricsBlurOpacity"
 #define SGRKeyPlayerVisualiserBlurOpacity @"spotifyglass.redesign.player.visualiserBlurOpacity"
 #define SGRKeyPlayerLiveVisuals @"spotifyglass.redesign.player.liveVisuals"
+#define SGNotificationLiveVisualsDidChange @"com.spotifyglass.taurus.liveVisuals.didChange"
 extern NSNotificationName const SGRPlayerBlurOpacityDidChangeNotification;
 void SGRPlayerApplyBackgroundToField(SGRArtworkField *field, SGRPlayerBackgroundKind kind);
 

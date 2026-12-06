@@ -21,7 +21,6 @@ static const NSTimeInterval kTransitionSlack = 0.05;
 
 #define SGKeyVisualizerStyle @"spotifyglass.taurus.visualizer.style"
 #define SGNotificationVisualizerStyleDidChange @"com.spotifyglass.taurus.visualizer.styleDidChange"
-#define SGNotificationLiveVisualsDidChange @"com.spotifyglass.taurus.liveVisuals.didChange"
 
 static NSString *SGRPlayerLiveVisualsMode(void) {
     NSString *mode = [NSUserDefaults.standardUserDefaults stringForKey:SGRKeyPlayerLiveVisuals];
