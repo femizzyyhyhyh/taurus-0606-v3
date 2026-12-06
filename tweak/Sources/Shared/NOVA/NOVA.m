@@ -425,12 +425,6 @@ static void SGNOVAScrollToBottom(UITableView *table, NSUInteger count) {
     subhead.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
     [welcome addSubview:subhead];
     NSArray<NSString *> *quickTitles = @[@"🌙  Late night", @"⚡  High energy", @"🎧  Deep focus", @"✨  New discoveries"];
-    NSArray<NSString *> *quickPrompts = @[
-        @"Make me a late night playlist with atmospheric sounds and smooth transitions",
-        @"Build a high energy playlist for a workout and keep the momentum up",
-        @"Create a deep focus playlist with minimal vocals and steady instrumentals",
-        @"Find me fresh music I probably have not heard yet across a few genres"
-    ];
     for (NSInteger i = 0; i < quickTitles.count; i++) {
         UIButton *quick = [UIButton buttonWithType:UIButtonTypeSystem];
         quick.frame = CGRectMake(20, 137 + (i / 2) * 54, (UIScreen.mainScreen.bounds.size.width - 52) / 2, 44);
