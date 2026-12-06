@@ -21,9 +21,9 @@ static void test_top_and_bounce(void) {
     SGRMinimizeTrack track = {100, true};
     assert(!SGRMinimizeStep(&track, -24, 0, 600));
     assert(!track.minimized);
-    track = (SGRMinimizeTrack){100, false};
-    assert(!SGRMinimizeStep(&track, 640, 0, 600));
-    assert(!track.minimized);
+    track = (SGRMinimizeTrack){600, true};
+    assert(SGRMinimizeStep(&track, 640, 0, 600));
+    assert(track.minimized);
 }
 
 static void test_short_page_keeps_state(void) {
