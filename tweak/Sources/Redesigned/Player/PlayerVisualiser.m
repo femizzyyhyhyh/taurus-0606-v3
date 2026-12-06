@@ -168,7 +168,7 @@ static CAGradientLayer *fill(CAShapeLayer *shape) {
         (id)[UIColor colorWithWhite:0 alpha:1].CGColor,
         (id)[UIColor colorWithWhite:0 alpha:0].CGColor
     ];
-    _laserFadeMask.locations = @[@0.0, @0.48, @0.82];
+    _laserFadeMask.locations = @[@0.0, @0.70, @0.94];
     _laserFadeMask.actions = noActions();
     // Apply the fade to the stationary stage container, not the rotating shape,
     // so the fade boundary itself never spins with the laser geometry.
@@ -292,7 +292,7 @@ static CAGradientLayer *fill(CAShapeLayer *shape) {
     // the fade tied to the visible screen height, not that expanded backing view,
     // so the laser geometry fades out before the timer and transport controls.
     CGFloat stageHeight = _screenHeight > 0 ? MIN(_screenHeight, bounds.size.height) : bounds.size.height;
-    CGFloat stageRatio = stageHeight / MAX(bounds.size.height, 1.0);
+    CGFloat stageRatio = bounds.size.height > 0 ? MIN(1.0, MAX(0.0, stageHeight / bounds.size.height)) : 1.0;
     _laserFadeMask.locations = @[@0.0, @(stageRatio * 0.70), @(stageRatio * 0.94)];
     [self rebuildLaserPathIfNeeded];
     [self draw];
