@@ -16,7 +16,6 @@ static NSString *sgSeedContextURI;
 static NSString *sgLastObservedURI;
 static NSTimeInterval sgTrackStartedAt;
 static NSInteger sgRapidSkipCount;
-static BOOL sgAutoSteerBusy;
 
 static NSString *sgRecURIString(id obj) {
     if (!obj) return nil;
