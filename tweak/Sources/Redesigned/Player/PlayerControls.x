@@ -704,9 +704,9 @@ static const CGFloat kSeekTrackRest = 7, kSeekTrackHeld = 18;
     UIView *hitView = %orig;
     if (hitView) {
         NSString *className = NSStringFromClass([hitView class]);
-        if ([className containsString:@"AnimationView"] ||
-            [className containsString:@"Snackbar"] ||
-            [className containsString:@"SGRArtworkField"] ||
+        // Only known decorative player overlays should pass touches through.
+        // Animation views and snackbars may contain or present interactive UI.
+        if ([className containsString:@"SGRArtworkField"] ||
             [className containsString:@"NPVGradientView"]) {
             return nil;
         }
