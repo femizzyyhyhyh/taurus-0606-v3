@@ -44,8 +44,8 @@ static void SGRSetVisualizerStyleValue(NSString *style) {
   _modes = @[@"Off", @"Flashing Lights", @"Laser Show"];
   _descriptions = @[
     @"Keep the player artwork unchanged",
-    @"A subtle bass-reactive color glow; no rapid strobing",
-    @"Colorful audio-reactive geometric beams over the artwork"
+    @"A subtle bass-reactive color glow; no rapid strobing, on a black stage",
+    @"Fast, colorful audio-reactive geometric beams on a black stage"
   ];
   return self;
 }
