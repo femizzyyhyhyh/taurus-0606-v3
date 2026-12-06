@@ -4,6 +4,7 @@
 #import "Shared/Audio/SGAudioPipeline.h"
 #import <stdatomic.h>
 #import <mach/mach_time.h>
+#import <string.h>
 #import "Shared/Haptics/SGMusicAnalyzer.h"
 #import "Shared/Player/PlayerEvents.h"
 #import "Shared/Player/PlayerState.h"
@@ -125,6 +126,7 @@ static NSDictionary *noActions(void) {
     float _pulseEnvelope, _lastBass;
     CGPathRef _laserBasePath;
     CGSize _laserPathSize;
+    CGFloat _laserPathStageHeight;
     NSUInteger _palette;
     BOOL _laserShowActive;
     NSString *_style;
@@ -248,6 +250,7 @@ static CAGradientLayer *fill(CAShapeLayer *shape) {
 - (void)laserStyleChanged {
     _laserBuiltStyle = nil;
     _laserPathSize = CGSizeZero;
+    _laserPathStageHeight = 0;
     [self setNeedsLayout];
     [self draw];
 }
@@ -255,6 +258,7 @@ static CAGradientLayer *fill(CAShapeLayer *shape) {
 - (void)liveVisualsChanged {
     _laserBuiltStyle = nil;
     _laserPathSize = CGSizeZero;
+    _laserPathStageHeight = 0;
     _idle = NO;
     [self draw];
     [self updateMotion];
@@ -329,8 +333,9 @@ static CAGradientLayer *fill(CAShapeLayer *shape) {
     // Never assign frame to a layer while its transform is continuously animated.
     // Update bounds/position only when the actual layout geometry changes, with
     // implicit actions disabled so rotation keeps its presentation transform.
-    CGSize laserSize = bounds.size;
-    CGPoint laserPosition = CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds));
+    CGFloat stageHeight = _screenHeight > 0 ? MIN(_screenHeight, bounds.size.height) : bounds.size.height;
+    CGSize laserSize = CGSizeMake(bounds.size.width, stageHeight);
+    CGPoint laserPosition = CGPointMake(CGRectGetMidX(bounds), stageHeight * 0.5);
     if (!CGSizeEqualToSize(_laserShape.bounds.size, laserSize) ||
         !CGPointEqualToPoint(_laserShape.position, laserPosition)) {
         [CATransaction begin];
@@ -343,7 +348,6 @@ static CAGradientLayer *fill(CAShapeLayer *shape) {
     // The artwork field grows beyond the visible player by its bleed inset. Keep
     // the fade tied to the visible screen height, not that expanded backing view,
     // so the laser geometry fades out before the timer and transport controls.
-    CGFloat stageHeight = _screenHeight > 0 ? MIN(_screenHeight, bounds.size.height) : bounds.size.height;
     CGFloat stageRatio = bounds.size.height > 0 ? MIN(1.0, MAX(0.0, stageHeight / bounds.size.height)) : 1.0;
     _laserFadeMask.locations = @[@0.0, @(stageRatio * 0.70), @(stageRatio * 0.94)];
     [self rebuildLaserPathIfNeeded];
@@ -633,12 +637,13 @@ static void shapeNebula(CAShapeLayer *layer, const float *bands, CGFloat width, 
 - (void)rebuildLaserPathIfNeeded {
     CGSize size = self.bounds.size;
     NSString *style = SGRLaserStyle();
+    CGFloat stageHeight = MIN(size.height, _screenHeight > 0 ? _screenHeight : size.height);
     if (size.width <= 0 || size.height <= 0 ||
-        (CGSizeEqualToSize(size, _laserPathSize) && [_laserBuiltStyle isEqualToString:style])) return;
+        (CGSizeEqualToSize(size, _laserPathSize) && fabs(stageHeight - _laserPathStageHeight) < 0.5 && [_laserBuiltStyle isEqualToString:style])) return;
     if (_laserBasePath) CGPathRelease(_laserBasePath);
     _laserPathSize = size;
+    _laserPathStageHeight = stageHeight;
     CGFloat w = size.width;
-    CGFloat stageHeight = MIN(size.height, _screenHeight > 0 ? _screenHeight : size.height);
     CGFloat cx = w * 0.5, cy = stageHeight * 0.5;
     CGFloat radius = MIN(w * 0.43, stageHeight * 0.42);
     CGMutablePathRef path = CGPathCreateMutable();
