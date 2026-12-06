@@ -952,7 +952,7 @@ static void SGNOVAInternalSearchPlaylistTrack(NSArray<NSDictionary<NSString *, N
         }
         id root = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
         NSDictionary *search = [root isKindOfClass:NSDictionary.class] ? root[@"data"][@"searchV2"] : nil;
-        NSArray *items = [search[@"tracksV2"][@"items"] isKindOfClass:NSArray.class] ? search[@"tracks"][@"items"] : nil;
+        NSArray *items = [search[@"tracksV2"][@"items"] isKindOfClass:NSArray.class] ? search[@"tracksV2"][@"items"] : nil;
         NSString *chosenURI = nil;
         for (NSDictionary *entry in items) {
             NSDictionary *trackData = entry[@"item"][@"data"];
