@@ -598,7 +598,7 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
         @"Lyrics blur and source are remembered separately for each song."),
     SGSection(nil, @[animatedFallback, sources, lowData]),
     SGNotedSection(@"Live Visuals", @[liveVisuals],
-        @"Flashing Screen and Laser Show overlay the selected player background. They do not require the Visualiser background."),
+        @"Flashing Lights and Laser Show use a black stage, hide the album cover, and remain independent of the selected Background. Lyrics and controls stay visible."),
     SGNotedSection(@"Visualizer", @[visualizerStyle],
         @"Nebula, Bars and Halo compile on the GPU. Hills remains available as a fallback."),
     SGNotedSection(nil, fluid, @"Brightness above 100% can make white text harder to read. A paused song holds the "
