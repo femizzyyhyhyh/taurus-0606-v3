@@ -5,6 +5,8 @@
 #import <QuartzCore/QuartzCore.h>
 #import <math.h>
 #include <string.h>
+#include <stdint.h>
+#include <stdlib.h>
 
 static NSString * const SGNOVAVoiceEnabledKey = @"spotifyglass.nova.voice.enabled";
 static NSString * const SGNOVAFloatingEnabledKey = @"spotifyglass.nova.floating.enabled";
@@ -1021,7 +1023,8 @@ static void SGNOVACreateSpotifyPlaylist(NSString *title, NSString *description, 
         return;
     }
     NSData *operation = SGNOVACreatePlaylistOperation(title, description);
-    NSData *rootRevision = [@"\0\0\0\0root" dataUsingEncoding:NSUTF8StringEncoding];
+    const uint8_t rootRevisionBytes[] = {0, 0, 0, 0, 'r', 'o', 'o', 't'};
+    NSData *rootRevision = [NSData dataWithBytes:rootRevisionBytes length:sizeof(rootRevisionBytes)];
     NSData *body = SGNOVAPlaylistChangeBody(rootRevision, @[operation], username);
     NSString *host = SGNOVAInternalSpclientHost(headers);
     NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://%@/playlist/v2/playlist/%@/changes", host, playlistID]];
