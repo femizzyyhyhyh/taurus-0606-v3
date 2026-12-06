@@ -41,7 +41,7 @@ static void SGRSetVisualizerStyleValue(NSString *style) {
 - (instancetype)init {
   if (!(self = [super initWithStyle:UITableViewStyleInsetGrouped])) return nil;
   self.title = @"Live Visuals";
-  _modes = @[@"Off", @"Flashing Screen", @"Laser Show"];
+  _modes = @[@"Off", @"Flashing Lights", @"Laser Show"];
   _descriptions = @[
     @"Keep the player artwork unchanged",
     @"A subtle bass-reactive color glow; no rapid strobing",
