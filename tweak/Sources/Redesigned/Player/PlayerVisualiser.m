@@ -341,8 +341,16 @@ static CAGradientLayer *fill(CAShapeLayer *shape) {
             _last = 0;
         }
         BOOL laserShow = [SGRPlayerLiveVisualsMode() isEqualToString:@"Laser Show"];
-        float most = _idle ? 4 : (SGRReduceMotion() && !laserShow ? 15 : 60);
-        _link.preferredFrameRateRange = CAFrameRateRangeMake(most, most, most);
+        // Ask for the display's highest native refresh rate. On 60 Hz iPhones this
+        // resolves to 60; ProMotion devices can run at 120. Keep Laser Show out of
+        // the idle/Reduce Motion throttles so its movement never intentionally slows.
+        float displayMax = (float)MAX(60, UIScreen.mainScreen.maximumFramesPerSecond);
+        if (laserShow) {
+            _link.preferredFrameRateRange = CAFrameRateRangeMake(60, displayMax, displayMax);
+        } else {
+            float preferred = _idle ? 4 : (SGRReduceMotion() ? 15 : 60);
+            _link.preferredFrameRateRange = CAFrameRateRangeMake(preferred, preferred, preferred);
+        }
     } else if (_link) {
         [_link invalidate];
         _link = nil;
