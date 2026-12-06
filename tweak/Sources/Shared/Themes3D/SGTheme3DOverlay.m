@@ -36,7 +36,8 @@ typedef NS_ENUM(NSInteger, SGParticleShape) {
 @end
 
 @interface SGPassThroughOverlayView : UIView
-@property (nonatomic, strong) CAEmitterLayer *emitterLayer;
+@property (nonatomic, strong) NSArray<CAEmitterLayer *> *emitterLayers;
+@property (nonatomic, strong) CAGradientLayer *ambientGlowLayer;
 @end
 
 @implementation SGPassThroughOverlayView
@@ -59,10 +60,14 @@ typedef NS_ENUM(NSInteger, SGParticleShape) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
-    if (self.emitterLayer && !CGRectIsEmpty(self.bounds)) {
-        self.emitterLayer.frame = self.bounds;
-        self.emitterLayer.emitterPosition = CGPointMake(CGRectGetMidX(self.bounds), -12.0);
-        self.emitterLayer.emitterSize = CGSizeMake(self.bounds.size.width + 40.0, 4.0);
+    if (!CGRectIsEmpty(self.bounds)) {
+        for (NSUInteger i = 0; i < self.emitterLayers.count; i++) {
+            CAEmitterLayer *emitter = self.emitterLayers[i];
+            emitter.frame = self.bounds;
+            emitter.emitterPosition = CGPointMake(CGRectGetMidX(self.bounds), -12.0 + (CGFloat)i * 9.0);
+            emitter.emitterSize = CGSizeMake(self.bounds.size.width + 40.0, 4.0);
+        }
+        self.ambientGlowLayer.frame = self.bounds;
     }
 }
 
@@ -444,27 +449,79 @@ typedef NS_ENUM(NSInteger, SGParticleShape) {
 
         SGPassThroughOverlayView *overlayView = [[SGPassThroughOverlayView alloc] initWithFrame:bounds];
 
-        CAEmitterLayer *emitter = [CAEmitterLayer layer];
-        emitter.name = kSGThemeOverlayLayerKey;
-        emitter.frame = bounds;
-        emitter.emitterPosition = CGPointMake(CGRectGetMidX(bounds), -12.0);
-        emitter.emitterSize = CGSizeMake(bounds.size.width + 40.0, 4.0);
-        emitter.emitterShape = kCAEmitterLayerLine;
-        emitter.renderMode = cfg.renderMode ?: kCAEmitterLayerUnordered;
-        emitter.zPosition = 999.0;
+        // Soft, theme-tinted atmosphere adds depth without obscuring Spotify UI.
+        CAGradientLayer *glow = [CAGradientLayer layer];
+        glow.name = [kSGThemeOverlayLayerKey stringByAppendingString:@".glow"];
+        glow.type = kCAGradientLayerRadial;
+        glow.frame = bounds;
+        glow.startPoint = CGPointMake(0.50, 0.20);
+        glow.endPoint = CGPointMake(1.0, 0.78);
+        glow.colors = @[
+            (__bridge id)[cfg.accentColor colorWithAlphaComponent:0.13].CGColor,
+            (__bridge id)[cfg.tintB colorWithAlphaComponent:0.055].CGColor,
+            (__bridge id)[UIColor clearColor].CGColor
+        ];
+        glow.locations = @[@0.0, @0.48, @1.0];
+        glow.opacity = 0.72;
+        overlayView.ambientGlowLayer = glow;
+        [overlayView.layer addSublayer:glow];
 
-        NSMutableArray<CAEmitterCell *> *cells = [NSMutableArray arrayWithCapacity:3];
-        for (UIColor *tint in @[cfg.tintA, cfg.tintB, cfg.tintC]) {
-            CAEmitterCell *cell = [self makeCellWithImage:particle color:tint config:cfg];
-            if (cell) {
+        CABasicAnimation *glowPulse = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        glowPulse.fromValue = @0.42;
+        glowPulse.toValue = @0.82;
+        glowPulse.duration = 5.8;
+        glowPulse.autoreverses = YES;
+        glowPulse.repeatCount = HUGE_VALF;
+        glowPulse.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        [glow addAnimation:glowPulse forKey:@"sg.theme3d.ambientPulse"];
+
+        // Independent particle planes simulate foreground, middle and distant depth.
+        NSArray<NSNumber *> *depthFactors = @[@0.55, @1.10, @1.35];
+        NSArray<NSNumber *> *scaleFactors = @[@0.62, @0.92, @1.22];
+        NSArray<NSNumber *> *speedFactors = @[@0.72, @1.0, @1.18];
+        NSArray<NSNumber *> *opacityFactors = @[@0.38, @0.70, @0.92];
+        NSArray<UIColor *> *tints = @[cfg.tintA ?: [UIColor whiteColor],
+                                      cfg.tintB ?: [UIColor whiteColor],
+                                      cfg.tintC ?: [UIColor whiteColor]];
+        NSMutableArray<CAEmitterLayer *> *emitters = [NSMutableArray arrayWithCapacity:3];
+
+        for (NSUInteger depth = 0; depth < 3; depth++) {
+            CAEmitterLayer *emitter = [CAEmitterLayer layer];
+            emitter.name = [NSString stringWithFormat:@"%@.depth.%lu", kSGThemeOverlayLayerKey, (unsigned long)depth];
+            emitter.frame = bounds;
+            emitter.emitterPosition = CGPointMake(CGRectGetMidX(bounds), -12.0 + (CGFloat)depth * 9.0);
+            emitter.emitterSize = CGSizeMake(bounds.size.width + 40.0, 4.0);
+            emitter.emitterShape = kCAEmitterLayerLine;
+            emitter.renderMode = cfg.renderMode ?: kCAEmitterLayerUnordered;
+            emitter.zPosition = 999.0 + (CGFloat)depth;
+            emitter.masksToBounds = NO;
+
+            NSMutableArray<CAEmitterCell *> *cells = [NSMutableArray arrayWithCapacity:3];
+            for (UIColor *tint in tints) {
+                CAEmitterCell *cell = [self makeCellWithImage:particle color:tint config:cfg];
+                if (!cell) continue;
+                CGFloat depthFactor = depthFactors[depth].doubleValue;
+                cell.birthRate = (float)(cfg.birthRate * depthFactor / 3.0);
+                cell.scale = MAX(0.10, cfg.scale * scaleFactors[depth].doubleValue);
+                cell.scaleRange = cfg.scaleRange * scaleFactors[depth].doubleValue;
+                cell.velocity = cfg.velocity * speedFactors[depth].doubleValue;
+                cell.velocityRange = cell.velocity * 0.30;
+                cell.lifetime = 7.0 + (CGFloat)depth * 0.9;
+                cell.lifetimeRange = 1.8;
+                cell.alphaSpeed = -0.075;
+                cell.color = [tint colorWithAlphaComponent:cfg.cellAlpha * opacityFactors[depth].doubleValue].CGColor;
                 [cells addObject:cell];
+            }
+
+            if (cells.count > 0) {
+                emitter.emitterCells = [cells copy];
+                [overlayView.layer addSublayer:emitter];
+                [emitters addObject:emitter];
             }
         }
 
-        if (cells.count > 0) {
-            emitter.emitterCells = [cells copy];
-            overlayView.emitterLayer = emitter;
-            [overlayView.layer addSublayer:emitter];
+        if (emitters.count > 0) {
+            overlayView.emitterLayers = [emitters copy];
             [targetWindow addSubview:overlayView];
             [targetWindow bringSubviewToFront:overlayView];
         }
