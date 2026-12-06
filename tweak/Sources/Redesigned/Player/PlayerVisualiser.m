@@ -44,8 +44,10 @@ static void needReader(BOOL need) {
     if (need) {
         if (sg_readers++ == 0) {
             SGRSpectrumPrepare();
+            SGRSpectrumSetEnabled(true);
         }
     } else if (sg_readers && --sg_readers == 0) {
+        SGRSpectrumSetEnabled(false);
     }
 }
 
