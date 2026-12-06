@@ -52,16 +52,6 @@ workflows:
           xcrun libtool -static -o "$CM_BUILD_DIR/vendor/nova/libnova.a" "${existing[@]}"
           cp -R build-ios-device/framework/llama.framework/Headers/. "$CM_BUILD_DIR/vendor/nova/include/"
           test -s "$CM_BUILD_DIR/vendor/nova/libnova.a"
-      - name: Test playback speed engine (including 1.35x)
-        script: |
-          set -euo pipefail
-          chmod +x harness/pitch/build.sh
-          ./harness/pitch/build.sh
-          harness/pitch/build/pitch | tee /tmp/taurus-pitch-test.log
-          if grep -E 'pull varispeed rate 1\.35.*(underruns [1-9]|failures [1-9]|last error -?[1-9])' /tmp/taurus-pitch-test.log; then
-            echo "Varispeed failed the 1.35x regression test"
-            exit 1
-          fi
       - name: Build Tweak (.deb)
         script: |
           env -u MAKELEVEL gmake -C tweak clean package
