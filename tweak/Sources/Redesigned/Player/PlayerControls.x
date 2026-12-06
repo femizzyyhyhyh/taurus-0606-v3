@@ -20,6 +20,7 @@ static BOOL sg_tappedPaused;
 static BOOL sg_hasTappedState;
 static __weak SGRGlyphView *sg_playGlyph;
 static __weak UIView *sg_controlsHost;
+static __weak UIView *sg_informationHost;
 
 void SGRPlayerVanish(UIView *view) {
     if (!view) return;
@@ -373,6 +374,32 @@ static void appleMusicToggleGlyph(UIView *host, NSString *identifier, const void
 }
 %end
 
+%hook UIControl
+- (void)sendAction:(SEL)action to:(id)target forEvent:(UIEvent *)event {
+    %orig;
+    NSString *identifier = self.accessibilityIdentifier;
+    BOOL favorite = [identifier isEqualToString:@"Components.UI.AddToButton"];
+    BOOL toggle = [identifier isEqualToString:@"Components.UI.ShuffleButton"] ||
+                  [identifier isEqualToString:@"Nowplaying-RepeatButton"];
+    if (!favorite && !toggle) return;
+
+    __weak UIView *weakInfo = sg_informationHost;
+    __weak UIView *weakControls = sg_controlsHost;
+    for (NSNumber *delay in @[@0.08, @0.25, @0.6, @1.0]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (favorite) {
+                UIView *host = weakInfo;
+                if (host.window) appleMusicFavoriteStar(host);
+            }
+            if (toggle) {
+                UIView *host = weakControls;
+                if (host.window) refreshAppleMusicToggleState(host);
+            }
+        });
+    }
+}
+%end
+
 static UIView *appleMusicArrangedView(UIView *view, UIView *host) {
     for (UIView *v = view; v && v != host; v = v.superview) {
         if ([v.superview isKindOfClass:UIStackView.class]) return v;
@@ -412,6 +439,7 @@ static void appleMusicArrangeControls(UIView *host) {
     %orig;
     UIView *host = ((UIViewController *)self).viewIfLoaded;
     if (!host) return;
+    sg_informationHost = host;
     [SGRowIn(host) layoutIfNeeded];
     appleMusicFavoriteStar(host);
 
