@@ -193,11 +193,13 @@ CGRect SGRPlayerArtworkAreaIn(UIView *host) {
 
 // The cover hidden for a stand-in, so the same one comes back if the list moved on meanwhile.
 static __weak UIView *sg_hiddenCover, *sg_hiddenPlate;
+static BOOL sg_coverHidden;
 
 void SGRPlayerSetCoverHidden(BOOL hidden) {
-    sg_hiddenCover.alpha = SGRReduceMotion() && SGPlayerState().isPaused ? 0.75 : 1;
-    sg_hiddenPlate.alpha = 1;
+    if (sg_hiddenCover) sg_hiddenCover.alpha = SGRReduceMotion() && SGPlayerState().isPaused ? 0.75 : 1;
+    if (sg_hiddenPlate) sg_hiddenPlate.alpha = 1;
     sg_hiddenCover = sg_hiddenPlate = nil;
+    sg_coverHidden = hidden;
     if (!hidden) return;
     UIView *tilt = showingTilt();
     UIView *cover = coverIn(tilt);
@@ -218,7 +220,15 @@ static void scaleEveryCover(BOOL animated) {
         for (UIView *tilt in tilts) {
             scaleCover(tilt, scale);
             UIView *cover = coverIn(tilt);
-            if (cover != sg_hiddenCover) cover.alpha = SGRReduceMotion() && SGPlayerState().isPaused ? 0.75 : 1;
+            if (sg_coverHidden && showingTilt() == tilt) {
+                UIView *plate = SGRShadowPlateIn(tilt, &kPlateKey);
+                cover.alpha = 0;
+                plate.alpha = 0;
+                sg_hiddenCover = cover;
+                sg_hiddenPlate = plate;
+            } else if (cover != sg_hiddenCover) {
+                cover.alpha = SGRReduceMotion() && SGPlayerState().isPaused ? 0.75 : 1;
+            }
         }
     };
     if (animated) SGRAnimate(SGRReduceMotion() ? SGRMotionRespond : SGRMotionLayout, apply, nil);
@@ -358,7 +368,12 @@ static void watchHold(UIView *tilt) {
     SGRShadowPlate *plate = SGRShadowPlateIn(tilt, &kPlateKey);
     plate.bounds = cover.bounds;
     plate.center = cover.center;
-    plate.alpha = (mp3Style || appleMusicStyle) ? 0.0 : 1.0;
+    plate.alpha = (mp3Style || appleMusicStyle || (sg_coverHidden && showingTilt() == tilt)) ? 0.0 : 1.0;
+    if (sg_coverHidden && showingTilt() == tilt) {
+        cover.alpha = 0;
+        sg_hiddenCover = cover;
+        sg_hiddenPlate = plate;
+    }
     // The same value an animation in flight is heading to, so a layout pass never cuts one short.
     scaleCover(tilt, currentScale());
     syncLocalCanvasOnCover(cover, coverRadius);
