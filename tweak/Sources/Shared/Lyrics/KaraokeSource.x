@@ -71,6 +71,16 @@ static void rememberHeaders(NSURLSession *session, NSURLRequest *request) {
         NSNumber *port = request.URL.port;
         headers[@"sg-spclient-host"] = port ? [NSString stringWithFormat:@"%@:%@", spclientHost, port] : spclientHost;
     }
+    // Spotify addresses the signed-in account's rootlist with its actual username.
+    // Capture that path instead of asking the user to type their account name.
+    NSArray<NSString *> *pathParts = [request.URL.path componentsSeparatedByString:@"/"];
+    for (NSUInteger i = 0; i + 2 < pathParts.count; i++) {
+        if ([pathParts[i] isEqualToString:@"user"] && [pathParts[i + 2] isEqualToString:@"rootlist"]
+            && pathParts[i + 1].length) {
+            headers[@"spotify-username"] = [pathParts[i + 1] stringByRemovingPercentEncoding] ?: pathParts[i + 1];
+            break;
+        }
+    }
     for (NSUInteger i = 0; i < sizeof(kSpclientHeaders) / sizeof(*kSpclientHeaders); i++) {
         NSString *name = kSpclientHeaders[i];
         if (all[name]) headers[name] = all[name];

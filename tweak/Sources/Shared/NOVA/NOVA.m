@@ -952,7 +952,7 @@ static void SGNOVAInternalSearchPlaylistTrack(NSArray<NSDictionary<NSString *, N
         }
         id root = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
         NSDictionary *search = [root isKindOfClass:NSDictionary.class] ? root[@"data"][@"searchV2"] : nil;
-        NSArray *items = [search[@"tracks"][@"items"] isKindOfClass:NSArray.class] ? search[@"tracks"][@"items"] : nil;
+        NSArray *items = [search[@"tracksV2"][@"items"] isKindOfClass:NSArray.class] ? search[@"tracks"][@"items"] : nil;
         NSString *chosenURI = nil;
         for (NSDictionary *entry in items) {
             NSDictionary *trackData = entry[@"item"][@"data"];
@@ -996,6 +996,10 @@ static void SGNOVACreateSpotifyPlaylist(NSString *title, NSString *description, 
     if (uris.count < 3) { completion(nil, @"NOVA matched fewer than three Spotify tracks. Try a different request."); return; }
     NSString *playlistID = SGNOVAPlaylistID();
     NSString *username = SGNOVAPlaylistUsernameFromHeaders(headers);
+    if (!username.length) {
+        completion(nil, @"Taurus is still identifying your Spotify account. Open Your Library once, then retry playlist creation.");
+        return;
+    }
     NSData *operation = SGNOVACreatePlaylistOperation(title, description);
     NSData *rootRevision = [@"\0\0\0\0root" dataUsingEncoding:NSUTF8StringEncoding];
     NSData *body = SGNOVAPlaylistChangeBody(rootRevision, @[operation], username);
@@ -1060,7 +1064,9 @@ static void SGNOVACreatePlaylistForMood(NSString *title, NSString *mood, NSInteg
                 SGNOVAInternalSearchPlaylistTrack(tracks, 0, uris, headers, ^(NSArray *found, NSString *error) {
                     if (error) { completion(nil, error); return; }
                     if (found.count < 3) { completion(nil, @"Spotify could not find enough matching songs. Try a different playlist description."); return; }
-                    SGNOVACreateSpotifyPlaylist(title, [NSString stringWithFormat:@"Curated by NOVA for: %@", mood], found, headers, completion);
+                    SGSpclientHeaders(^(NSDictionary<NSString *, NSString *> *freshHeaders) {
+                        SGNOVACreateSpotifyPlaylist(title, [NSString stringWithFormat:@"Curated by NOVA for: %@", mood], found, freshHeaders, completion);
+                    });
                 });
             });
         });
