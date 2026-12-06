@@ -3,6 +3,8 @@
 #import "Shared/AudioEffects/AudioEffects.h"
 #import "Shared/Audio/SGAudioPipeline.h"
 #import <stdatomic.h>
+#import <mach/mach_time.h>
+#import "Shared/Haptics/SGMusicAnalyzer.h"
 #import "Shared/Player/PlayerEvents.h"
 #import "Shared/Player/PlayerState.h"
 #import "Shared/Player/SpeedPitch.h"
@@ -21,6 +23,13 @@ static const NSTimeInterval kTransitionSlack = 0.05;
 
 #define SGKeyVisualizerStyle @"spotifyglass.taurus.visualizer.style"
 #define SGNotificationVisualizerStyleDidChange @"com.spotifyglass.taurus.visualizer.styleDidChange"
+#define SGKeyLaserStyle @"spotifyglass.taurus.laser.style"
+#define SGNotificationLaserStyleDidChange @"com.spotifyglass.taurus.laser.styleDidChange"
+
+static NSString *SGRLaserStyle(void) {
+    NSString *style = [NSUserDefaults.standardUserDefaults stringForKey:SGKeyLaserStyle];
+    return style.length ? style : @"Tunnel";
+}
 
 static NSString *SGRPlayerLiveVisualsMode(void) {
     NSString *mode = [NSUserDefaults.standardUserDefaults stringForKey:SGRKeyPlayerLiveVisuals];
@@ -49,6 +58,35 @@ static void needReader(BOOL need) {
     } else if (sg_readers && --sg_readers == 0) {
         SGRSpectrumSetEnabled(false);
     }
+}
+
+static SGMusicAnalyzer sg_laserAnalyzer;
+static atomic_bool sg_laserAnalyzerReady;
+static atomic_uint_fast64_t sg_laserBPMBits;
+static atomic_uint_fast64_t sg_laserLastKick;
+static atomic_uint sg_laserKickIntensityBits;
+static double sg_laserTicksPerSecond;
+static uint64_t sg_laserPreviousKick;
+static double sg_laserBeatInterval;
+
+static uint64_t SGRLaserDoubleBits(double value) { uint64_t bits; memcpy(&bits, &value, sizeof(bits)); return bits; }
+static double SGRLaserDoubleFromBits(uint64_t bits) { double value; memcpy(&value, &bits, sizeof(value)); return value; }
+
+static void SGRLaserEmit(const SGMusicEvent *event, void *context) {
+    (void)context;
+    if (event->kind != SGMusicEventKick) return;
+    if (sg_laserPreviousKick && event->hostTime > sg_laserPreviousKick) {
+        double interval = (double)(event->hostTime - sg_laserPreviousKick) / sg_laserTicksPerSecond;
+        if (interval >= 0.25 && interval <= 1.5) {
+            sg_laserBeatInterval = sg_laserBeatInterval > 0
+                ? sg_laserBeatInterval * 0.72 + interval * 0.28 : interval;
+            atomic_store_explicit(&sg_laserBPMBits, SGRLaserDoubleBits(60.0 / sg_laserBeatInterval), memory_order_relaxed);
+        }
+    }
+    sg_laserPreviousKick = event->hostTime;
+    atomic_store_explicit(&sg_laserLastKick, event->hostTime, memory_order_relaxed);
+    uint32_t bits; memcpy(&bits, &event->intensity, sizeof(bits));
+    atomic_store_explicit(&sg_laserKickIntensityBits, bits, memory_order_relaxed);
 }
 
 static NSDictionary *noActions(void) {
@@ -90,6 +128,10 @@ static NSDictionary *noActions(void) {
     NSUInteger _palette;
     BOOL _laserShowActive;
     NSString *_style;
+    NSString *_laserBuiltStyle;
+    CGFloat _laserRotation;
+    CGFloat _laserHue;
+    float _laserKickPulse;
 }
 
 static UIBlurEffect *blurEffect(void) {
@@ -188,6 +230,7 @@ static CAGradientLayer *fill(CAShapeLayer *shape) {
     [center addObserver:self selector:@selector(updateBlurOpacity) name:SGRPlayerBlurOpacityDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(styleChanged) name:SGNotificationVisualizerStyleDidChange object:nil];
     [center addObserver:self selector:@selector(liveVisualsChanged) name:SGNotificationLiveVisualsDidChange object:nil];
+    [center addObserver:self selector:@selector(laserStyleChanged) name:SGNotificationLaserStyleDidChange object:nil];
     [self updateBlurOpacity];
     SGRObservePlayerTransition(self, ^(id owner) { [owner updateMotion]; }, ^(id owner) { [owner updateMotion]; });
     SGAddPlayerStateObserver(self);
@@ -202,7 +245,16 @@ static CAGradientLayer *fill(CAShapeLayer *shape) {
     if (_laserBasePath) CGPathRelease(_laserBasePath);
 }
 
+- (void)laserStyleChanged {
+    _laserBuiltStyle = nil;
+    _laserPathSize = CGSizeZero;
+    [self setNeedsLayout];
+    [self draw];
+}
+
 - (void)liveVisualsChanged {
+    _laserBuiltStyle = nil;
+    _laserPathSize = CGSizeZero;
     _idle = NO;
     [self draw];
     [self updateMotion];
@@ -438,6 +490,19 @@ static float ease(float value, float target, double dt, double up, double down) 
     float onset = MAX(0.0f, bass - _lastBass);
     _lastBass = bass;
     _pulseEnvelope = MAX(_pulseEnvelope * expf(-(float)dt / 0.19f), MIN(1.0f, bass * 0.42f + onset * 1.8f));
+    if (_laserShowActive) {
+        double bpm = SGRLaserDoubleFromBits(atomic_load_explicit(&sg_laserBPMBits, memory_order_relaxed));
+        if (bpm < 40 || bpm > 240) bpm = 120;
+        double speed = MIN(2.0, MAX(0.55, bpm / 120.0));
+        _laserRotation += (CGFloat)(dt * (M_PI * 2.0 / 8.0) * speed);
+        uint64_t lastKick = atomic_load_explicit(&sg_laserLastKick, memory_order_relaxed);
+        uint64_t nowTicks = mach_absolute_time();
+        double age = (lastKick && nowTicks >= lastKick) ? (double)(nowTicks - lastKick) / sg_laserTicksPerSecond : 10.0;
+        uint32_t intensityBits = atomic_load_explicit(&sg_laserKickIntensityBits, memory_order_relaxed);
+        float intensity = 0; memcpy(&intensity, &intensityBits, sizeof(intensity));
+        _laserKickPulse = intensity * expf((float)-age / 0.20f);
+        _laserHue = fmod(_laserHue + dt * 0.045 * speed, 1.0);
+    }
     [self draw];
     BOOL idle = silent && self.settled && ![self nebulaDrifting];
     if (idle && !_idle) {
@@ -567,32 +632,72 @@ static void shapeNebula(CAShapeLayer *layer, const float *bands, CGFloat width, 
 
 - (void)rebuildLaserPathIfNeeded {
     CGSize size = self.bounds.size;
-    if (size.width <= 0 || size.height <= 0 || CGSizeEqualToSize(size, _laserPathSize)) return;
+    NSString *style = SGRLaserStyle();
+    if (size.width <= 0 || size.height <= 0 ||
+        (CGSizeEqualToSize(size, _laserPathSize) && [_laserBuiltStyle isEqualToString:style])) return;
     if (_laserBasePath) CGPathRelease(_laserBasePath);
     _laserPathSize = size;
-    CGFloat w = size.width, h = size.height;
-    CGFloat cx = w * 0.5, cy = h * 0.43;
+    CGFloat w = size.width;
+    CGFloat stageHeight = MIN(size.height, _screenHeight > 0 ? _screenHeight : size.height);
+    CGFloat cx = w * 0.5, cy = stageHeight * 0.5;
+    CGFloat radius = MIN(w * 0.43, stageHeight * 0.42);
     CGMutablePathRef path = CGPathCreateMutable();
-    // Cache the geometry once per layout. Per-frame work only transforms this path.
-    for (int ring = 0; ring < 5; ring++) {
-        CGFloat depth = (ring + 1) / 5.0;
-        CGFloat rw = w * (0.10 + depth * 0.25);
-        CGFloat rh = h * (0.07 + depth * 0.22);
-        CGPoint corners[4] = {
-            CGPointMake(cx - rw, cy - rh), CGPointMake(cx + rw, cy - rh),
-            CGPointMake(cx + rw, cy + rh), CGPointMake(cx - rw, cy + rh)
-        };
-        CGPathMoveToPoint(path, NULL, corners[0].x, corners[0].y);
-        for (int j = 1; j < 4; j++) CGPathAddLineToPoint(path, NULL, corners[j].x, corners[j].y);
-        CGPathCloseSubpath(path);
-    }
-    CGFloat reach = MIN(w, h) * 0.62;
-    for (int beam = 0; beam < 12; beam++) {
-        CGFloat angle = (CGFloat)(2.0 * M_PI * beam / 12.0);
-        CGPathMoveToPoint(path, NULL, cx, cy);
-        CGPathAddLineToPoint(path, NULL, cx + cos(angle) * reach, cy + sin(angle) * reach);
+    // Each style has a distinct geometry, centered on the former album-art position.
+    if ([style isEqualToString:@"Prism"]) {
+        for (int ring = 1; ring <= 5; ring++) {
+            CGFloat r = radius * ring / 5.0;
+            CGPoint points[6];
+            for (int i = 0; i < 6; i++) {
+                CGFloat angle = (CGFloat)(-M_PI_2 + i * M_PI / 3.0);
+                points[i] = CGPointMake(cx + cos(angle) * r, cy + sin(angle) * r);
+            }
+            CGPathMoveToPoint(path, NULL, points[0].x, points[0].y);
+            for (int i = 1; i < 6; i++) CGPathAddLineToPoint(path, NULL, points[i].x, points[i].y);
+            CGPathCloseSubpath(path);
+        }
+        for (int i = 0; i < 6; i++) {
+            CGFloat angle = (CGFloat)(i * M_PI / 3.0);
+            CGPathMoveToPoint(path, NULL, cx, cy);
+            CGPathAddLineToPoint(path, NULL, cx + cos(angle) * radius, cy + sin(angle) * radius);
+        }
+    } else if ([style isEqualToString:@"Fan"]) {
+        for (int i = 0; i < 13; i++) {
+            CGFloat angle = (CGFloat)(-M_PI * 0.86 + i * (M_PI * 0.72 / 12.0));
+            CGFloat ex = cx + cos(angle) * radius, ey = cy + sin(angle) * radius;
+            CGPathMoveToPoint(path, NULL, cx, cy);
+            CGPathAddQuadCurveToPoint(path, NULL,
+                cx + cos(angle) * radius * 0.68 - sin(angle) * radius * 0.12,
+                cy + sin(angle) * radius * 0.68 + cos(angle) * radius * 0.12, ex, ey);
+        }
+        for (int ring = 1; ring <= 4; ring++) {
+            CGFloat r = radius * ring / 4.0;
+            CGPathAddArc(path, NULL, cx, cy, r, (CGFloat)(-M_PI * 0.86), (CGFloat)(-M_PI * 0.14), NO);
+        }
+    } else if ([style isEqualToString:@"Orbit"]) {
+        for (int ring = 1; ring <= 4; ring++) {
+            CGFloat r = radius * ring / 4.0;
+            CGPathAddEllipseInRect(path, NULL, CGRectMake(cx - r, cy - r * 0.72, r * 2, r * 1.44));
+        }
+        for (int i = 0; i < 8; i++) {
+            CGFloat angle = (CGFloat)(i * M_PI / 4.0);
+            CGFloat inner = radius * 0.28;
+            CGPathMoveToPoint(path, NULL, cx + cos(angle) * inner, cy + sin(angle) * inner);
+            CGPathAddLineToPoint(path, NULL, cx + cos(angle) * radius, cy + sin(angle) * radius);
+        }
+    } else {
+        for (int ring = 1; ring <= 6; ring++) {
+            CGFloat r = radius * ring / 6.0;
+            CGRect rect = CGRectMake(cx - r, cy - r * 0.82, r * 2, r * 1.64);
+            CGPathAddRoundedRect(path, NULL, rect, r * 0.12, r * 0.12);
+        }
+        for (int beam = 0; beam < 12; beam++) {
+            CGFloat angle = (CGFloat)(2.0 * M_PI * beam / 12.0);
+            CGPathMoveToPoint(path, NULL, cx, cy);
+            CGPathAddLineToPoint(path, NULL, cx + cos(angle) * radius, cy + sin(angle) * radius);
+        }
     }
     _laserBasePath = CGPathCreateCopy(path);
+    _laserBuiltStyle = [style copy];
     CGPathRelease(path);
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -601,47 +706,14 @@ static void shapeNebula(CAShapeLayer *layer, const float *bands, CGFloat width, 
 }
 
 - (void)setLaserShowActive:(BOOL)active {
-    NSString *rotationKey = @"sg.laser.rotation";
-    NSString *colorKey = @"sg.laser.color";
-    if (!active) {
-        [_laserShape removeAnimationForKey:rotationKey];
-        [_laserShape removeAnimationForKey:colorKey];
-        return;
-    }
-    if (![_laserShape animationForKey:rotationKey]) {
-        CABasicAnimation *rotation = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
-        rotation.fromValue = @0;
-        rotation.toValue = @(M_PI * 2.0);
-        rotation.duration = 1.6;
-        rotation.repeatCount = HUGE_VALF;
-        rotation.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
-        rotation.removedOnCompletion = NO;
-        [_laserShape addAnimation:rotation forKey:rotationKey];
-    }
-    if (![_laserShape animationForKey:colorKey]) {
-        // Dense HSV samples make the full rainbow cycle interpolate as a continuous
-        // hue sweep rather than visibly jumping between a handful of distant RGB stops.
-        NSMutableArray *colorValues = [NSMutableArray arrayWithCapacity:49];
-        NSMutableArray *keyTimes = [NSMutableArray arrayWithCapacity:49];
-        const NSUInteger colorSteps = 49;
-        for (NSUInteger i = 0; i < colorSteps; i++) {
-            CGFloat progress = (CGFloat)i / (CGFloat)(colorSteps - 1);
-            UIColor *color = [UIColor colorWithHue:progress
-                                         saturation:0.94
-                                         brightness:1.0
-                                              alpha:1.0];
-            [colorValues addObject:(id)color.CGColor];
-            [keyTimes addObject:@(progress)];
-        }
-        CAKeyframeAnimation *colors = [CAKeyframeAnimation animationWithKeyPath:@"strokeColor"];
-        colors.values = colorValues;
-        colors.keyTimes = keyTimes;
-        colors.duration = 5.0;
-        colors.repeatCount = HUGE_VALF;
-        colors.calculationMode = kCAAnimationLinear;
-        colors.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
-        colors.removedOnCompletion = NO;
-        [_laserShape addAnimation:colors forKey:colorKey];
+    [_laserShape removeAnimationForKey:@"sg.laser.rotation"];
+    [_laserShape removeAnimationForKey:@"sg.laser.color"];
+    if (active) {
+        _laserRotation = 0;
+        _laserHue = 0;
+        _laserShape.strokeColor = [UIColor colorWithHue:0.52 saturation:0.96 brightness:1 alpha:1].CGColor;
+    } else {
+        _laserShape.transform = CATransform3DIdentity;
     }
 }
 
@@ -720,9 +792,13 @@ static void shapeNebula(CAShapeLayer *layer, const float *bands, CGFloat width, 
     if (_content.layer.mask != stageMask) _content.layer.mask = stageMask;
     if (laserShow) {
         CGFloat energy = MIN(1.0, MAX(0.0, (_front[0] + _front[1] + _front[2] + _front[3]) * 0.25));
-        // Geometry, color cycling and rotation are cached/animated by Core Animation.
-        // The display-link only feeds a cheap audio-reactive opacity envelope.
-        _laserShape.opacity = 0.58f + energy * 0.42f;
+        CGFloat kick = MIN(1.0, MAX(0.0, _laserKickPulse));
+        CGFloat scale = 1.0 + kick * 0.13 + energy * 0.035;
+        CATransform3D transform = CATransform3DMakeScale(scale, scale, 1);
+        _laserShape.transform = CATransform3DRotate(transform, _laserRotation, 0, 0, 1);
+        _laserShape.strokeColor = [UIColor colorWithHue:_laserHue saturation:0.96 brightness:1 alpha:1].CGColor;
+        _laserShape.lineWidth = 1.8 + kick * 1.5;
+        _laserShape.opacity = 0.72f + energy * 0.18f + kick * 0.10f;
     } else {
         _laserShape.opacity = 0;
     }
@@ -804,6 +880,14 @@ static void SGRVisualizerPrepareOutput(AudioUnit output) {
         format.mSampleRate > 0;
     if (valid) {
         sg_visualizerOutputFormat = format;
+        mach_timebase_info_data_t timebase = {0};
+        mach_timebase_info(&timebase);
+        sg_laserTicksPerSecond = timebase.numer ? 1e9 * (double)timebase.denom / (double)timebase.numer : 1e9;
+        SGMusicAnalyzerReset(&sg_laserAnalyzer, format.mSampleRate, sg_laserTicksPerSecond);
+        sg_laserPreviousKick = 0;
+        sg_laserBeatInterval = 0;
+        atomic_store(&sg_laserBPMBits, SGRLaserDoubleBits(120.0));
+        atomic_store_explicit(&sg_laserAnalyzerReady, true, memory_order_release);
         atomic_store_explicit(&sg_visualizerOutputFormatValid, true, memory_order_release);
         SGRSpectrumPrepare();
     } else {
@@ -818,6 +902,27 @@ static OSStatus SGRVisualizerRenderedOutput(void *context, AudioUnitRenderAction
         (*flags & kAudioUnitRenderAction_PostRenderError) ||
         !atomic_load_explicit(&sg_visualizerOutputFormatValid, memory_order_acquire)) return noErr;
     SGRSpectrumFeedAudioBufferList(data, frames, &sg_visualizerOutputFormat);
+    if (atomic_load_explicit(&sg_laserAnalyzerReady, memory_order_acquire)) {
+        const AudioStreamBasicDescription *format = &sg_visualizerOutputFormat;
+        BOOL split = (format->mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0;
+        UInt32 channels = format->mChannelsPerFrame;
+        const float *left = data->mBuffers[0].mData;
+        const float *right = split && channels > 1 ? data->mBuffers[1].mData : left;
+        UInt32 stride = split ? 1 : channels;
+        UInt32 rightOffset = !split && channels > 1 ? 1 : 0;
+        static float mono[4096];
+        uint64_t hostTime = (time && (time->mFlags & kAudioTimeStampHostTimeValid)) ? time->mHostTime : mach_absolute_time();
+        for (UInt32 done = 0; done < frames;) {
+            UInt32 count = MIN(frames - done, (UInt32)4096);
+            for (UInt32 i = 0; i < count; i++) {
+                UInt32 at = (done + i) * stride;
+                mono[i] = 0.5f * (left[at] + right[at + rightOffset]);
+            }
+            uint64_t chunkTime = hostTime + (uint64_t)((double)done / format->mSampleRate * sg_laserTicksPerSecond);
+            SGMusicAnalyzerProcess(&sg_laserAnalyzer, mono, count, chunkTime, SGRLaserEmit, NULL);
+            done += count;
+        }
+    }
     return noErr;
 }
 
