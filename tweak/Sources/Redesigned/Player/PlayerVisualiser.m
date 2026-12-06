@@ -168,7 +168,8 @@ static CAGradientLayer *fill(CAShapeLayer *shape) {
     ];
     _laserFadeMask.locations = @[@0.0, @0.48, @0.82];
     _laserFadeMask.actions = noActions();
-    _laserShape.mask = _laserFadeMask;
+    // Apply the fade to the stationary stage container, not the rotating shape,
+    // so the fade boundary itself never spins with the laser geometry.
     [_content.layer addSublayer:_laserShape];
     [self addSubview:_content];
     _lyricsBlur = [[UIVisualEffectView alloc] initWithEffect:nil];
@@ -282,7 +283,7 @@ static CAGradientLayer *fill(CAShapeLayer *shape) {
         [CATransaction setDisableActions:YES];
         _laserShape.bounds = (CGRect){CGPointZero, laserSize};
         _laserShape.position = laserPosition;
-        _laserFadeMask.frame = _laserShape.bounds;
+            _laserFadeMask.frame = (CGRect){CGPointZero, laserSize};
         [CATransaction commit];
     }
     [self rebuildLaserPathIfNeeded];
@@ -707,6 +708,8 @@ static void shapeNebula(CAShapeLayer *layer, const float *bands, CGFloat width, 
         // Existing animations are never restarted by audio ticks.
         [self setLaserShowActive:YES];
     }
+    CALayer *stageMask = laserShow ? _laserFadeMask : nil;
+    if (_content.layer.mask != stageMask) _content.layer.mask = stageMask;
     if (laserShow) {
         CGFloat energy = MIN(1.0, MAX(0.0, (_front[0] + _front[1] + _front[2] + _front[3]) * 0.25));
         // Geometry, color cycling and rotation are cached/animated by Core Animation.
