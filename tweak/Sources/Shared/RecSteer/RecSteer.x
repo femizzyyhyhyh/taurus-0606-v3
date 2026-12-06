@@ -114,37 +114,6 @@ static id sgSteerPayload(id obj) {
     return obj;
 }
 
-static id sgResolvePlayer(void) {
-    typedef id (*SGPlayerFn)(void);
-    static SGPlayerFn fn = NULL;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        fn = (SGPlayerFn)dlsym(RTLD_DEFAULT, "SGPlayer");
-    });
-    if (fn) {
-        id p = fn();
-        if (p) return p;
-    }
-    Class cls = NSClassFromString(@"SPTPlayer");
-    if (cls && [cls respondsToSelector:NSSelectorFromString(@"sharedInstance")]) {
-        return ((id (*)(id, SEL))objc_msgSend)(cls, NSSelectorFromString(@"sharedInstance"));
-    }
-    return nil;
-}
-
-static void sgMaybeSkipForwardIfBlocked(id player) {
-    if (!player || sgAutoSteerBusy) return;
-    SEL skipSel = NSSelectorFromString(@"skipToNextTrack");
-    if (![player respondsToSelector:skipSel]) return;
-    sgAutoSteerBusy = YES;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if ([player respondsToSelector:skipSel]) {
-            ((void (*)(id, SEL))objc_msgSend)(player, skipSel);
-        }
-        sgAutoSteerBusy = NO;
-    });
-}
-
 static void sgHandlePlayerState(SPTPlayerState *state) {
     if (!state || !SGAutoMixEnabled()) return;
     NSString *uri = sgRecURIString(state.track) ?: @"";
@@ -178,10 +147,7 @@ static void sgHandlePlayerState(SPTPlayerState *state) {
             [sgRecentSeedURIs removeObjectAtIndex:0];
         }
 
-        if (sgIsBlockedURI(uri)) {
-            SGLog(@"recsteer skipping previously blocked URI: %@", uri);
-            sgMaybeSkipForwardIfBlocked(sgResolvePlayer());
-        }
+
     }
 }
 
