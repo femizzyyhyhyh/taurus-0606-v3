@@ -237,10 +237,12 @@ static UIViewController *SGNOVATopController(void) {
 
 @interface SGNOVAChatViewController : UIViewController <UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate>
 - (void)sendText:(NSString *)text;
+- (void)createPlaylistFromChatRequest:(NSString *)request;
 @end
 
 static void SGNOVAPresentChatWithDraft(NSString *draft);
 static void SGNOVAPresentPlaylistComposer(UIViewController *presenter);
+static void SGNOVACreatePlaylistForMood(NSString *title, NSString *mood, NSInteger requestedOverride, void (^completion)(NSString *, NSString *));
 
 @interface SGNOVABubbleView : UIControl
 @end
@@ -568,7 +570,7 @@ static void SGNOVAScrollToBottom(UITableView *table, NSUInteger count) {
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     SGNOVAMessageCell *cell = [tableView dequeueReusableCellWithIdentifier:@"message" forIndexPath:indexPath];
-    if (indexPath.row >= SGNOVALoadMessages().count) [cell configureWithText:@"NOVA is thinking..." outgoing:NO];
+    if (indexPath.row >= SGNOVALoadMessages().count) [cell configureWithText:[SGNOVACurrentStatus containsString:@"creating"] ? @"NOVA is creating your playlist and matching tracks in Spotify..." : @"NOVA is thinking..." outgoing:NO];
     else {
         NSDictionary *message = SGNOVAMessages[indexPath.row];
         [cell configureWithText:message[@"text"] outgoing:[message[@"role"] isEqualToString:@"user"]];
@@ -709,7 +711,6 @@ static void SGNOVAPresentChatWithDraft(NSString *draft) {
     if (SGNOVAChatController) return;
     UIViewController *host = SGNOVATopController();
     if (!host) return;
-    SGNOVARemoveFloatingBubble();
     SGNOVARemoveFloatingBubble();
     SGNOVAChatViewController *chat = [SGNOVAChatViewController new];
     chat.modalPresentationStyle = UIModalPresentationFullScreen;
@@ -924,7 +925,7 @@ static void SGNOVACreatePlaylistForMood(NSString *title, NSString *mood, NSInteg
                     NSMutableArray *uris = [NSMutableArray array];
                     SGNOVASearchPlaylistTrack(tracks, 0, uris, fresh, ^(NSArray *found, NSString *error) {
                         if (error) { completion(nil, error); return; }
-                        if (found.count < 3) { completion(nil, @"Spotify could only match a few of NOVA's song picks. Try another playlist description."); return; }
+                        if (found.count < 3) { completion(nil, @"Spotify could not find enough matching songs. Try a different playlist description."); return; }
                         SGNOVACreateSpotifyPlaylist(title, [NSString stringWithFormat:@"Curated by NOVA for: %@", mood], found, fresh, completion);
                     });
                 });
