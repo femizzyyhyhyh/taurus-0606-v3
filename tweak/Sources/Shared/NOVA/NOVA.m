@@ -403,6 +403,58 @@ static void SGNOVAScrollToBottom(UITableView *table, NSUInteger count) {
     _table.dataSource = self;
     _table.delegate = self;
     [_table registerClass:SGNOVAMessageCell.class forCellReuseIdentifier:@"message"];
+    UIView *welcome = [[UIView alloc] initWithFrame:CGRectMake(0, 0, UIScreen.mainScreen.bounds.size.width, 294)];
+    welcome.backgroundColor = UIColor.clearColor;
+    UILabel *eyebrow = [UILabel new];
+    eyebrow.frame = CGRectMake(20, 18, 250, 18);
+    eyebrow.text = @"YOUR PERSONAL MUSIC DJ";
+    eyebrow.textColor = [UIColor colorWithRed:0.72 green:0.56 blue:1 alpha:1];
+    eyebrow.font = [UIFont systemFontOfSize:10 weight:UIFontWeightBold];
+    eyebrow.attributedText = [[NSAttributedString alloc] initWithString:eyebrow.text attributes:@{NSKernAttributeName:@1.4, NSForegroundColorAttributeName:eyebrow.textColor, NSFontAttributeName:eyebrow.font}];
+    [welcome addSubview:eyebrow];
+    UILabel *headline = [UILabel new];
+    headline.frame = CGRectMake(20, 43, 320, 42);
+    headline.text = @"What are we feeling?";
+    headline.textColor = UIColor.whiteColor;
+    headline.font = [UIFont systemFontOfSize:27 weight:UIFontWeightBlack];
+    [welcome addSubview:headline];
+    UILabel *subhead = [UILabel new];
+    subhead.frame = CGRectMake(20, 86, UIScreen.mainScreen.bounds.size.width - 40, 38);
+    subhead.text = @"Pick a vibe and NOVA will build the soundtrack.";
+    subhead.textColor = [UIColor colorWithWhite:0.68 alpha:1];
+    subhead.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    [welcome addSubview:subhead];
+    NSArray<NSString *> *quickTitles = @[@"🌙  Late night", @"⚡  High energy", @"🎧  Deep focus", @"✨  New discoveries"];
+    NSArray<NSString *> *quickPrompts = @[
+        @"Make me a late night playlist with atmospheric sounds and smooth transitions",
+        @"Build a high energy playlist for a workout and keep the momentum up",
+        @"Create a deep focus playlist with minimal vocals and steady instrumentals",
+        @"Find me fresh music I probably have not heard yet across a few genres"
+    ];
+    for (NSInteger i = 0; i < quickTitles.count; i++) {
+        UIButton *quick = [UIButton buttonWithType:UIButtonTypeSystem];
+        quick.frame = CGRectMake(20, 137 + (i / 2) * 54, (UIScreen.mainScreen.bounds.size.width - 52) / 2, 44);
+        [quick setTitle:quickTitles[(NSUInteger)i] forState:UIControlStateNormal];
+        [quick setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        quick.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+        quick.backgroundColor = [UIColor colorWithWhite:1 alpha:0.075];
+        quick.layer.cornerRadius = 14;
+        quick.layer.borderWidth = 1;
+        quick.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.07].CGColor;
+        quick.tag = i;
+        [quick addTarget:self action:@selector(quickPrompt:) forControlEvents:UIControlEventTouchUpInside];
+        [welcome addSubview:quick];
+    }
+    UIButton *intro = [UIButton buttonWithType:UIButtonTypeSystem];
+    intro.frame = CGRectMake(20, 253, UIScreen.mainScreen.bounds.size.width - 40, 34);
+    [intro setTitle:@"  Play a DJ intro" forState:UIControlStateNormal];
+    [intro setImage:[UIImage systemImageNamed:@"waveform"] forState:UIControlStateNormal];
+    [intro setTitleColor:[UIColor colorWithRed:0.79 green:0.69 blue:1 alpha:1] forState:UIControlStateNormal];
+    intro.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightBold];
+    intro.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+    [intro addTarget:self action:@selector(playDJIntro) forControlEvents:UIControlEventTouchUpInside];
+    [welcome addSubview:intro];
+    _table.tableHeaderView = welcome;
     [self.view addSubview:_table];
 
     _composer = [UIView new];
@@ -537,6 +589,21 @@ static void SGNOVAScrollToBottom(UITableView *table, NSUInteger count) {
             SGNOVASpeak(answer);
         });
     });
+}
+- (void)quickPrompt:(UIButton *)sender {
+    NSArray<NSString *> *prompts = @[
+        @"Make me a late night playlist with atmospheric sounds and smooth transitions",
+        @"Build a high energy playlist for a workout and keep the momentum up",
+        @"Create a deep focus playlist with minimal vocals and steady instrumentals",
+        @"Find me fresh music I probably have not heard yet across a few genres"
+    ];
+    if (sender.tag >= 0 && (NSUInteger)sender.tag < prompts.count) {
+        [self sendText:prompts[(NSUInteger)sender.tag]];
+    }
+}
+- (void)playDJIntro {
+    NSString *prompt = @"Give me a short spontaneous DJ intro for the music session. Make it sound like a real radio DJ, natural and hype, not cheesy.";
+    [self sendText:prompt];
 }
 - (void)createPlaylist { SGNOVAPresentPlaylistComposer(self); }
 - (void)closeChat {
