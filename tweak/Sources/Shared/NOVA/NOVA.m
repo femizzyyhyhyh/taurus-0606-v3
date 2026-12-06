@@ -823,65 +823,288 @@ static void SGNOVAFinishPlaylist(NSString *playlistID, NSString *playlistURL, NS
     });
 }
 
-static void SGNOVAAddTrackBatch(NSString *playlistID, NSArray<NSString *> *uris, NSUInteger offset, NSString *authorization, NSString *title, void (^completion)(NSString *, NSString *)) {
-    if (offset >= uris.count) {
-        NSString *link = [NSString stringWithFormat:@"https://open.spotify.com/playlist/%@", playlistID];
-        SGNOVAFinishPlaylist(playlistID, link, authorization, title, completion);
+
+static void SGNOVAProtoAppendVarint(NSMutableData *data, uint64_t value) {
+    while (value >= 0x80) {
+        uint8_t byte = (uint8_t)((value & 0x7f) | 0x80);
+        [data appendBytes:&byte length:1];
+        value >>= 7;
+    }
+    uint8_t byte = (uint8_t)value;
+    [data appendBytes:&byte length:1];
+}
+static void SGNOVAProtoAppendKey(NSMutableData *data, uint32_t field, uint8_t wire) {
+    SGNOVAProtoAppendVarint(data, ((uint64_t)field << 3) | wire);
+}
+static void SGNOVAProtoAppendUInt(NSMutableData *data, uint32_t field, uint64_t value) {
+    SGNOVAProtoAppendKey(data, field, 0);
+    SGNOVAProtoAppendVarint(data, value);
+}
+static void SGNOVAProtoAppendBytes(NSMutableData *data, uint32_t field, NSData *value) {
+    if (!value) return;
+    SGNOVAProtoAppendKey(data, field, 2);
+    SGNOVAProtoAppendVarint(data, value.length);
+    [data appendData:value];
+}
+static void SGNOVAProtoAppendString(NSMutableData *data, uint32_t field, NSString *value) {
+    if (![value isKindOfClass:NSString.class]) return;
+    SGNOVAProtoAppendBytes(data, field, [value dataUsingEncoding:NSUTF8StringEncoding]);
+}
+static void SGNOVAProtoAppendMessage(NSMutableData *data, uint32_t field, NSData *message) {
+    SGNOVAProtoAppendBytes(data, field, message);
+}
+static BOOL SGNOVAProtoReadVarint(const uint8_t *bytes, NSUInteger length, NSUInteger *offset, uint64_t *value) {
+    uint64_t result = 0;
+    NSUInteger shift = 0;
+    while (*offset < length && shift < 64) {
+        uint8_t byte = bytes[(*offset)++];
+        result |= ((uint64_t)(byte & 0x7f)) << shift;
+        if (!(byte & 0x80)) { if (value) *value = result; return YES; }
+        shift += 7;
+    }
+    return NO;
+}
+static NSData *SGNOVAPlaylistRevisionFromResponse(NSData *data) {
+    if (!data.length) return nil;
+    const uint8_t *bytes = data.bytes;
+    NSUInteger offset = 0;
+    while (offset < data.length) {
+        uint64_t key = 0;
+        if (!SGNOVAProtoReadVarint(bytes, data.length, &offset, &key)) return nil;
+        uint32_t field = (uint32_t)(key >> 3);
+        uint8_t wire = (uint8_t)(key & 7);
+        if (wire == 2) {
+            uint64_t size = 0;
+            if (!SGNOVAProtoReadVarint(bytes, data.length, &offset, &size) || size > data.length - offset) return nil;
+            if (field == 1) return [NSData dataWithBytes:bytes + offset length:(NSUInteger)size];
+            offset += (NSUInteger)size;
+        } else if (wire == 0) {
+            if (!SGNOVAProtoReadVarint(bytes, data.length, &offset, NULL)) return nil;
+        } else if (wire == 1) {
+            if (data.length - offset < 8) return nil;
+            offset += 8;
+        } else if (wire == 5) {
+            if (data.length - offset < 4) return nil;
+            offset += 4;
+        } else {
+            return nil;
+        }
+    }
+    return nil;
+}
+static NSString *SGNOVAPlaylistID(void) {
+    static const char alphabet[] = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    uint8_t number[16];
+    arc4random_buf(number, sizeof(number));
+    char output[23];
+    for (NSInteger digit = 21; digit >= 0; digit--) {
+        unsigned int remainder = 0;
+        for (NSUInteger i = 0; i < sizeof(number); i++) {
+            unsigned int value = (remainder << 8) | number[i];
+            number[i] = (uint8_t)(value / 62);
+            remainder = value % 62;
+        }
+        output[digit] = alphabet[remainder];
+    }
+    output[22] = '\0';
+    return [NSString stringWithUTF8String:output];
+}
+static NSData *SGNOVAPlaylistChangeBody(NSData *baseRevision, NSArray<NSData *> *operations, NSString *username) {
+    NSMutableData *info = [NSMutableData data];
+    // The authenticated session identifies the writer. Username is optional in Spotify's
+    // ChangeInfo schema; only include it when the app exposes a trustworthy value.
+    if (username.length) SGNOVAProtoAppendString(info, 1, username);
+    SGNOVAProtoAppendUInt(info, 2, (uint64_t)(NSDate.date.timeIntervalSince1970 * 1000.0));
+
+    NSMutableData *delta = [NSMutableData data];
+    for (NSData *operation in operations) SGNOVAProtoAppendMessage(delta, 2, operation);
+    SGNOVAProtoAppendMessage(delta, 4, info);
+
+    NSMutableData *body = [NSMutableData data];
+    SGNOVAProtoAppendBytes(body, 1, baseRevision);
+    SGNOVAProtoAppendMessage(body, 2, delta);
+    SGNOVAProtoAppendUInt(body, 3, 1);
+    SGNOVAProtoAppendUInt(body, 4, 1);
+    uint64_t nonce = 0;
+    arc4random_buf(&nonce, sizeof(nonce));
+    NSMutableData *packedNonce = [NSMutableData data];
+    SGNOVAProtoAppendVarint(packedNonce, nonce);
+    SGNOVAProtoAppendBytes(body, 6, packedNonce);
+    return body;
+}
+static NSString *SGNOVAPlaylistUsernameFromHeaders(NSDictionary<NSString *, NSString *> *headers) {
+    NSArray *keys = @[@"spotify-username", @"x-spotify-username", @"username", @"spotify-user-id", @"x-spotify-user-id"];
+    for (NSString *key in keys) {
+        NSString *value = headers[key];
+        if (value.length && ![value containsString:@" "]) return value;
+    }
+    return nil;
+}
+static NSString *SGNOVAInternalSpclientHost(NSDictionary<NSString *, NSString *> *headers) {
+    NSString *host = headers[@"sg-spclient-host"];
+    return host.length ? host : @"spclient.wg.spotify.com";
+}
+static void SGNOVAInternalRequest(NSString *method, NSURL *url, NSDictionary<NSString *, NSString *> *sessionHeaders,
+                                  NSData *body, NSString *contentType, BOOL jsonResponse,
+                                  void (^completion)(NSData *, NSHTTPURLResponse *, NSError *)) {
+    NSString *authorization = sessionHeaders[@"authorization"];
+    if (!url || !authorization.length) {
+        if (completion) completion(nil, nil, [NSError errorWithDomain:@"NOVA.Spotify" code:-1 userInfo:@{NSLocalizedDescriptionKey:@"Spotify's signed-in session is not ready. Play a song, then try again."}]);
         return;
     }
-    NSUInteger length = MIN((NSUInteger)100, uris.count - offset);
-    NSArray *batch = [uris subarrayWithRange:NSMakeRange(offset, length)];
-    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://api.spotify.com/v1/playlists/%@/items", playlistID]];
-    NSData *body = [NSJSONSerialization dataWithJSONObject:@{@"uris":batch} options:0 error:nil];
-    SGNOVAAPIRequest(@"POST", url, authorization, body, @"application/json", ^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
-        if (error || response.statusCode < 200 || response.statusCode >= 300) { completion(nil, SGNOVAAPIError(data, response, error)); return; }
-        SGNOVAAddTrackBatch(playlistID, uris, offset + length, authorization, title, completion);
-    });
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+    request.HTTPMethod = method;
+    [request setValue:authorization forHTTPHeaderField:@"Authorization"];
+    [request setValue:jsonResponse ? @"application/json" : @"*/*" forHTTPHeaderField:@"Accept"];
+    if (contentType.length) [request setValue:contentType forHTTPHeaderField:@"Content-Type"];
+    NSArray *forwarded = @[@"client-token", @"app-platform", @"spotify-app-version", @"user-agent", @"accept-language"];
+    for (NSString *key in forwarded) {
+        NSString *value = sessionHeaders[key];
+        if (value.length) [request setValue:value forHTTPHeaderField:key];
+    }
+    request.HTTPBody = body;
+    NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        NSHTTPURLResponse *http = [response isKindOfClass:NSHTTPURLResponse.class] ? (NSHTTPURLResponse *)response : nil;
+        if (!completion) return;
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(data, http, error); });
+    }];
+    [task resume];
 }
-static void SGNOVAAddTracksToPlaylist(NSString *playlistID, NSArray<NSString *> *uris, NSString *authorization,
-                                      NSString *title, void (^completion)(NSString *, NSString *)) {
-    SGNOVAAddTrackBatch(playlistID, uris, 0, authorization, title, completion);
-}
+static NSData *SGNOVACreatePlaylistOperation(NSString *title, NSString *description) {
+    NSMutableData *attributes = [NSMutableData data];
+    SGNOVAProtoAppendString(attributes, 1, title);
+    SGNOVAProtoAppendString(attributes, 2, description ?: @"Created by NOVA in Taurus");
+    SGNOVAProtoAppendUInt(attributes, 4, 0);
 
-static void SGNOVACreateSpotifyPlaylist(NSString *title, NSString *description, NSArray<NSString *> *uris,
-                                        NSString *authorization, void (^completion)(NSString *, NSString *)) {
-    NSURL *url = [NSURL URLWithString:@"https://api.spotify.com/v1/me/playlists"];
-    NSDictionary *payload = @{@"name":title, @"description":description ?: @"Created by NOVA in Taurus", @"public":@NO};
+    NSMutableData *partial = [NSMutableData data];
+    SGNOVAProtoAppendMessage(partial, 1, attributes);
+    NSMutableData *update = [NSMutableData data];
+    SGNOVAProtoAppendMessage(update, 1, partial);
+    NSMutableData *operation = [NSMutableData data];
+    SGNOVAProtoAppendUInt(operation, 1, 6); // UPDATE_LIST_ATTRIBUTES
+    SGNOVAProtoAppendMessage(operation, 6, update);
+    return operation;
+}
+static NSData *SGNOVAAddTracksOperation(NSArray<NSString *> *uris, NSUInteger insertionIndex) {
+    NSMutableData *add = [NSMutableData data];
+    SGNOVAProtoAppendUInt(add, 1, insertionIndex);
+    for (NSString *uri in uris) {
+        uint8_t itemID[8];
+        arc4random_buf(itemID, sizeof(itemID));
+        NSMutableData *attributes = [NSMutableData data];
+        SGNOVAProtoAppendUInt(attributes, 2, (uint64_t)(NSDate.date.timeIntervalSince1970 * 1000.0));
+        SGNOVAProtoAppendBytes(attributes, 12, [NSData dataWithBytes:itemID length:sizeof(itemID)]);
+        NSMutableData *item = [NSMutableData data];
+        SGNOVAProtoAppendString(item, 1, uri);
+        SGNOVAProtoAppendMessage(item, 2, attributes);
+        SGNOVAProtoAppendMessage(add, 2, item);
+    }
+    NSMutableData *operation = [NSMutableData data];
+    SGNOVAProtoAppendUInt(operation, 1, 2); // ADD
+    SGNOVAProtoAppendMessage(operation, 2, add);
+    return operation;
+}
+static void SGNOVAInternalSearchPlaylistTrack(NSArray<NSDictionary<NSString *, NSString *> *> *tracks, NSUInteger index,
+                                               NSMutableArray<NSString *> *uris, NSDictionary<NSString *, NSString *> *headers,
+                                               void (^completion)(NSArray<NSString *> *, NSString *)) {
+    if (index >= tracks.count) { completion([uris copy], nil); return; }
+    NSDictionary *track = tracks[index];
+    NSString *query = [NSString stringWithFormat:@"%@ %@", track[@"title"] ?: @"", track[@"artist"] ?: @""];
+    NSDictionary *variables = @{
+        @"searchTerm":query, @"offset":@0, @"limit":@5, @"numberOfTopResults":@5,
+        @"includeAudiobooks":@YES, @"includeArtistHasConcertsField":@NO,
+        @"includePreReleases":@YES, @"includeAuthors":@YES
+    };
+    NSDictionary *payload = @{
+        @"operationName":@"searchDesktop",
+        @"variables":variables,
+        @"extensions":@{@"persistedQuery":@{
+            @"version":@1,
+            @"sha256Hash":@"fcad5a3e0d5af727fb76966f06971c19cfa2275e6ff7671196753e008611873c"
+        }}
+    };
     NSData *body = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
-    SGNOVAAPIRequest(@"POST", url, authorization, body, @"application/json", ^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
-        if (error || response.statusCode != 201) {
+    NSURL *url = [NSURL URLWithString:@"https://api-partner.spotify.com/pathfinder/v2/query"];
+    SGNOVAInternalRequest(@"POST", url, headers, body, @"application/json;charset=UTF-8", YES,
+      ^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
+        if (error || response.statusCode < 200 || response.statusCode >= 300) {
             completion(nil, SGNOVAAPIError(data, response, error));
             return;
         }
-        id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-        NSDictionary *playlist = [json isKindOfClass:NSDictionary.class] ? json : nil;
-        NSString *playlistID = [playlist[@"id"] isKindOfClass:NSString.class] ? playlist[@"id"] : nil;
-        if (!playlistID.length) { completion(nil, @"Spotify did not return a playlist ID"); return; }
-        SGNOVAAddTracksToPlaylist(playlistID, uris, authorization, title, completion);
-    });
+        id root = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        NSDictionary *search = [root isKindOfClass:NSDictionary.class] ? root[@"data"][@"searchV2"] : nil;
+        NSArray *items = [search[@"tracks"][@"items"] isKindOfClass:NSArray.class] ? search[@"tracks"][@"items"] : nil;
+        NSString *chosenURI = nil;
+        for (NSDictionary *entry in items) {
+            NSDictionary *trackData = entry[@"item"][@"data"];
+            NSString *candidate = [trackData[@"uri"] isKindOfClass:NSString.class] ? trackData[@"uri"] : nil;
+            if ([candidate hasPrefix:@"spotify:track:"]) { chosenURI = candidate; break; }
+        }
+        if (chosenURI && ![uris containsObject:chosenURI]) [uris addObject:chosenURI];
+        SGNOVAInternalSearchPlaylistTrack(tracks, index + 1, uris, headers, completion);
+      });
 }
-
+static void SGNOVAInternalAddTrackBatches(NSString *playlistID, NSArray<NSString *> *uris, NSUInteger offset,
+                                          NSData *revision, NSDictionary<NSString *, NSString *> *headers,
+                                          void (^completion)(NSString *, NSString *)) {
+    if (offset >= uris.count) {
+        completion([NSString stringWithFormat:@"https://open.spotify.com/playlist/%@", playlistID], nil);
+        return;
+    }
+    NSUInteger count = MIN((NSUInteger)100, uris.count - offset);
+    NSArray *batch = [uris subarrayWithRange:NSMakeRange(offset, count)];
+    NSData *operation = SGNOVAAddTracksOperation(batch, 0);
+    NSString *username = SGNOVAPlaylistUsernameFromHeaders(headers);
+    NSData *body = SGNOVAPlaylistChangeBody(revision, @[operation], username);
+    NSString *host = SGNOVAInternalSpclientHost(headers);
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://%@/playlist/v2/playlist/%@/changes", host, playlistID]];
+    SGNOVAInternalRequest(@"POST", url, headers, body, @"application/x-protobuf", NO,
+      ^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
+        if (error || response.statusCode < 200 || response.statusCode >= 300) {
+            completion(nil, SGNOVAAPIError(data, response, error));
+            return;
+        }
+        NSData *nextRevision = SGNOVAPlaylistRevisionFromResponse(data);
+        if (!nextRevision.length) {
+            completion(nil, @"Spotify accepted the playlist update but did not return its next revision.");
+            return;
+        }
+        SGNOVAInternalAddTrackBatches(playlistID, uris, offset + count, nextRevision, headers, completion);
+      });
+}
+static void SGNOVACreateSpotifyPlaylist(NSString *title, NSString *description, NSArray<NSString *> *uris,
+                                        NSDictionary<NSString *, NSString *> *headers, void (^completion)(NSString *, NSString *)) {
+    if (uris.count < 3) { completion(nil, @"NOVA matched fewer than three Spotify tracks. Try a different request."); return; }
+    NSString *playlistID = SGNOVAPlaylistID();
+    NSString *username = SGNOVAPlaylistUsernameFromHeaders(headers);
+    NSData *operation = SGNOVACreatePlaylistOperation(title, description);
+    NSData *rootRevision = [@"\0\0\0\0root" dataUsingEncoding:NSUTF8StringEncoding];
+    NSData *body = SGNOVAPlaylistChangeBody(rootRevision, @[operation], username);
+    NSString *host = SGNOVAInternalSpclientHost(headers);
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://%@/playlist/v2/playlist/%@/changes", host, playlistID]];
+    SGNOVAInternalRequest(@"POST", url, headers, body, @"application/x-protobuf", NO,
+      ^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
+        if (error || response.statusCode < 200 || response.statusCode >= 300) {
+            completion(nil, SGNOVAAPIError(data, response, error));
+            return;
+        }
+        NSData *revision = SGNOVAPlaylistRevisionFromResponse(data);
+        if (!revision.length) {
+            completion(nil, @"Spotify created no usable playlist revision. NOVA stopped before adding tracks.");
+            return;
+        }
+        SGNOVAInternalAddTrackBatches(playlistID, uris, 0, revision, headers, completion);
+      });
+}
 static void SGNOVASearchPlaylistTrack(NSArray<NSDictionary<NSString *, NSString *> *> *tracks, NSUInteger index,
                                       NSMutableArray<NSString *> *uris, NSString *authorization,
                                       void (^completion)(NSArray<NSString *> *, NSString *)) {
-    if (index >= tracks.count) { completion([uris copy], nil); return; }
-    NSDictionary *track = tracks[index];
-    NSURLComponents *components = [NSURLComponents componentsWithString:@"https://api.spotify.com/v1/search"];
-    NSString *query = [NSString stringWithFormat:@"%@ %@", track[@"title"], track[@"artist"]];
-    components.queryItems = @[[NSURLQueryItem queryItemWithName:@"q" value:query],
-                              [NSURLQueryItem queryItemWithName:@"type" value:@"track"],
-                              [NSURLQueryItem queryItemWithName:@"limit" value:@"1"]];
-    SGNOVAAPIRequest(@"GET", components.URL, authorization, nil, nil, ^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
-        if (!error && response.statusCode >= 200 && response.statusCode < 300) {
-            id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-            NSDictionary *root = [json isKindOfClass:NSDictionary.class] ? json : nil;
-            NSDictionary *trackContainer = [root[@"tracks"] isKindOfClass:NSDictionary.class] ? root[@"tracks"] : nil;
-            NSArray *items = [trackContainer[@"items"] isKindOfClass:NSArray.class] ? trackContainer[@"items"] : nil;
-            NSDictionary *first = [items.firstObject isKindOfClass:NSDictionary.class] ? items.firstObject : nil;
-            NSString *uri = [first[@"uri"] isKindOfClass:NSString.class] ? first[@"uri"] : nil;
-            if (uri.length && ![uris containsObject:uri]) [uris addObject:uri];
+    SGSpclientHeaders(^(NSDictionary<NSString *, NSString *> *headers) {
+        if (!headers[@"client-token"].length) {
+            completion(nil, @"Spotify's client session is missing its client token. Reopen Spotify and try again.");
+            return;
         }
-        SGNOVASearchPlaylistTrack(tracks, index + 1, uris, authorization, completion);
+        SGNOVAInternalSearchPlaylistTrack(tracks, index, uris, headers, completion);
     });
 }
 
@@ -921,30 +1144,21 @@ static void SGNOVACreatePlaylistForMood(NSString *title, NSString *mood, NSInteg
         NSArray *tracks = SGNOVATracksFromText(raw ?: @"");
         dispatch_async(dispatch_get_main_queue(), ^{
             if (tracks.count < 3) { SGNOVASetStatus(@"Playlist curation failed", 0.0); completion(nil, @"NOVA could not produce enough valid song and artist pairs. Try a more specific mood."); return; }
-            NSString *authorization = SGKaraokeSpotifyAuthorization();
-            if (!authorization.length) {
-                SGSpclientHeaders(^(NSDictionary<NSString *, NSString *> *headers) {
-                    NSString *fresh = headers[@"authorization"];
-                    if (!fresh.length) { completion(nil, @"Waiting for Spotify to establish a signed-in session. Try again after playing a song."); return; }
-                    NSMutableArray *uris = [NSMutableArray array];
-                    SGNOVASearchPlaylistTrack(tracks, 0, uris, fresh, ^(NSArray *found, NSString *error) {
-                        if (error) { completion(nil, error); return; }
-                        if (found.count < 3) { completion(nil, @"Spotify could not find enough matching songs. Try a different playlist description."); return; }
-                        SGNOVACreateSpotifyPlaylist(title, [NSString stringWithFormat:@"Curated by NOVA for: %@", mood], found, fresh, completion);
-                    });
+            SGSpclientHeaders(^(NSDictionary<NSString *, NSString *> *headers) {
+                if (!headers[@"authorization"].length || !headers[@"client-token"].length) {
+                    completion(nil, @"Waiting for Spotify's signed-in session. Play a song in Spotify, then try again.");
+                    return;
+                }
+                NSMutableArray *uris = [NSMutableArray array];
+                SGNOVAInternalSearchPlaylistTrack(tracks, 0, uris, headers, ^(NSArray *found, NSString *error) {
+                    if (error) { completion(nil, error); return; }
+                    if (found.count < 3) { completion(nil, @"Spotify could not find enough matching songs. Try a different playlist description."); return; }
+                    SGNOVACreateSpotifyPlaylist(title, [NSString stringWithFormat:@"Curated by NOVA for: %@", mood], found, headers, completion);
                 });
-                return;
-            }
-            NSMutableArray *uris = [NSMutableArray array];
-            SGNOVASearchPlaylistTrack(tracks, 0, uris, authorization, ^(NSArray *found, NSString *error) {
-                if (error) { completion(nil, error); return; }
-                if (found.count < 3) { completion(nil, @"Spotify could not find enough matching songs. Try a different playlist description."); return; }
-                SGNOVACreateSpotifyPlaylist(title, [NSString stringWithFormat:@"Curated by NOVA for: %@", mood], found, authorization, completion);
             });
         });
     });
 }
-
 static void SGNOVAPresentPlaylistComposer(UIViewController *presenter) {
     if (!presenter || presenter.isBeingDismissed || presenter.presentedViewController) return;
     if (!SGNOVAEngineIsModelLoaded()) {

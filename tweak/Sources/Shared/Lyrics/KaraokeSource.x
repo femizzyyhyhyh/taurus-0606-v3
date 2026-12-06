@@ -66,6 +66,11 @@ static void rememberHeaders(NSURLSession *session, NSURLRequest *request) {
     }];
     if (!all[@"authorization"]) return;
     NSMutableDictionary<NSString *, NSString *> *headers = [NSMutableDictionary dictionary];
+    NSString *spclientHost = request.URL.host;
+    if (spclientHost.length) {
+        NSNumber *port = request.URL.port;
+        headers[@"sg-spclient-host"] = port ? [NSString stringWithFormat:@"%@:%@", spclientHost, port] : spclientHost;
+    }
     for (NSUInteger i = 0; i < sizeof(kSpclientHeaders) / sizeof(*kSpclientHeaders); i++) {
         NSString *name = kSpclientHeaders[i];
         if (all[name]) headers[name] = all[name];
