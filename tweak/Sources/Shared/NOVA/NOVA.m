@@ -783,6 +783,10 @@ static BOOL SGNOVAProtoReadVarint(const uint8_t *bytes, NSUInteger length, NSUIn
     }
     return NO;
 }
+static NSString *SGNOVAInternalSpclientHost(NSDictionary<NSString *, NSString *> *headers);
+static void SGNOVAInternalRequest(NSString *method, NSURL *url, NSDictionary<NSString *, NSString *> *sessionHeaders,
+                                  NSData *body, NSString *contentType, BOOL jsonResponse,
+                                  void (^completion)(NSData *, NSHTTPURLResponse *, NSError *));
 static NSData *SGNOVAPlaylistRevisionFromResponse(NSData *data) {
     if (!data.length) return nil;
     const uint8_t *bytes = data.bytes;
