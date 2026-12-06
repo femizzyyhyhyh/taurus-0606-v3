@@ -13,6 +13,8 @@ static NSString * const SGNOVAModelFilename = @"LFM2.5-1.2B-Instruct-Q4_K_M.gguf
 static NSString * const SGNOVAModelRevision = @"main";
 static NSString * const SGNOVAModelNotification = @"com.taurus.nova.model.updated";
 static NSString * const SGNOVAMessagesKey = @"spotifyglass.nova.chat.history";
+static NSString * const SGNOVAMaxSongsKey = @"spotifyglass.nova.dj.maxSongs";
+static NSString * const SGNOVACustomPromptKey = @"spotifyglass.nova.dj.customPrompt";
 static NSString *SGNOVACurrentStatus = @"Waiting to set up";
 static double SGNOVACurrentProgress = 0.0;
 static BOOL SGNOVADownloadRunning = NO;
@@ -349,6 +351,7 @@ static void SGNOVAScrollToBottom(UITableView *table, NSUInteger count) {
     UITextField *_input;
     UIButton *_send;
     UIButton *_playlist;
+    UIButton *_settings;
     UILabel *_status;
     UIView *_composer;
     NSLayoutConstraint *_composerBottom;
@@ -392,6 +395,14 @@ static void SGNOVAScrollToBottom(UITableView *table, NSUInteger count) {
     _playlist.layer.cornerRadius = 16;
     [_playlist addTarget:self action:@selector(createPlaylist) forControlEvents:UIControlEventTouchUpInside];
     [top addSubview:_playlist];
+    _settings = [UIButton buttonWithType:UIButtonTypeSystem];
+    _settings.translatesAutoresizingMaskIntoConstraints = NO;
+    [_settings setImage:[UIImage systemImageNamed:@"slider.horizontal.3"] forState:UIControlStateNormal];
+    _settings.tintColor = UIColor.whiteColor;
+    _settings.backgroundColor = [UIColor colorWithWhite:1 alpha:0.10];
+    _settings.layer.cornerRadius = 16;
+    [_settings addTarget:self action:@selector(openDJSettings) forControlEvents:UIControlEventTouchUpInside];
+    [top addSubview:_settings];
 
     _table = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
     _table.translatesAutoresizingMaskIntoConstraints = NO;
@@ -493,7 +504,11 @@ static void SGNOVAScrollToBottom(UITableView *table, NSUInteger count) {
         [brand.topAnchor constraintEqualToAnchor:top.topAnchor constant:5],
         [_status.leadingAnchor constraintEqualToAnchor:brand.leadingAnchor],
         [_status.topAnchor constraintEqualToAnchor:brand.bottomAnchor constant:1],
-        [_playlist.trailingAnchor constraintEqualToAnchor:top.trailingAnchor],
+        [_settings.trailingAnchor constraintEqualToAnchor:top.trailingAnchor],
+        [_settings.centerYAnchor constraintEqualToAnchor:top.centerYAnchor],
+        [_settings.widthAnchor constraintEqualToConstant:36],
+        [_settings.heightAnchor constraintEqualToConstant:34],
+        [_playlist.trailingAnchor constraintEqualToAnchor:_settings.leadingAnchor constant:-8],
         [_playlist.centerYAnchor constraintEqualToAnchor:top.centerYAnchor],
         [_playlist.heightAnchor constraintEqualToConstant:34],
         [_table.topAnchor constraintEqualToAnchor:top.bottomAnchor constant:10],
@@ -598,6 +613,31 @@ static void SGNOVAScrollToBottom(UITableView *table, NSUInteger count) {
 - (void)playDJIntro {
     NSString *prompt = @"Give me a short spontaneous DJ intro for the music session. Make it sound like a real radio DJ, natural and hype, not cheesy.";
     [self sendText:prompt];
+}
+- (void)openDJSettings {
+    UIAlertController *settings = [UIAlertController alertControllerWithTitle:@"NOVA DJ Studio"
+        message:@"Tune how your DJ thinks and builds playlists. Up to 200 songs can be requested; longer mixes take more time and memory." preferredStyle:UIAlertControllerStyleAlert];
+    [settings addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = @"Songs per playlist (3–200)";
+        field.keyboardType = UIKeyboardTypeNumberPad;
+        NSInteger count = [NSUserDefaults.standardUserDefaults integerForKey:SGNOVAMaxSongsKey];
+        field.text = [NSString stringWithFormat:@"%ld", (long)(count > 0 ? MIN(200, MAX(3, count)) : 30)];
+    }];
+    [settings addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = @"Your DJ prompt / style instructions";
+        field.text = [NSUserDefaults.standardUserDefaults stringForKey:SGNOVACustomPromptKey];
+        field.autocapitalizationType = UITextAutocapitalizationTypeSentences;
+    }];
+    [settings addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [settings addAction:[UIAlertAction actionWithTitle:@"Save DJ settings" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSInteger count = settings.textFields[0].text.integerValue;
+        count = MIN(200, MAX(3, count > 0 ? count : 30));
+        NSString *custom = [settings.textFields[1].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        [NSUserDefaults.standardUserDefaults setInteger:count forKey:SGNOVAMaxSongsKey];
+        if (custom.length) [NSUserDefaults.standardUserDefaults setObject:custom forKey:SGNOVACustomPromptKey];
+        else [NSUserDefaults.standardUserDefaults removeObjectForKey:SGNOVACustomPromptKey];
+    }]];
+    [self presentViewController:settings animated:YES completion:nil];
 }
 - (void)createPlaylist { SGNOVAPresentPlaylistComposer(self); }
 - (void)closeChat {
@@ -719,18 +759,24 @@ static void SGNOVAFinishPlaylist(NSString *playlistID, NSString *playlistURL, NS
     });
 }
 
-static void SGNOVAAddTracksToPlaylist(NSString *playlistID, NSArray<NSString *> *uris, NSString *authorization,
-                                      NSString *title, void (^completion)(NSString *, NSString *)) {
-    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://api.spotify.com/v1/playlists/%@/items", playlistID]];
-    NSData *body = [NSJSONSerialization dataWithJSONObject:@{@"uris":uris} options:0 error:nil];
-    SGNOVAAPIRequest(@"POST", url, authorization, body, @"application/json", ^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
-        if (error || response.statusCode < 200 || response.statusCode >= 300) {
-            completion(nil, SGNOVAAPIError(data, response, error));
-            return;
-        }
+static void SGNOVAAddTrackBatch(NSString *playlistID, NSArray<NSString *> *uris, NSUInteger offset, NSString *authorization, NSString *title, void (^completion)(NSString *, NSString *)) {
+    if (offset >= uris.count) {
         NSString *link = [NSString stringWithFormat:@"https://open.spotify.com/playlist/%@", playlistID];
         SGNOVAFinishPlaylist(playlistID, link, authorization, title, completion);
+        return;
+    }
+    NSUInteger length = MIN((NSUInteger)100, uris.count - offset);
+    NSArray *batch = [uris subarrayWithRange:NSMakeRange(offset, length)];
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://api.spotify.com/v1/playlists/%@/items", playlistID]];
+    NSData *body = [NSJSONSerialization dataWithJSONObject:@{@"uris":batch} options:0 error:nil];
+    SGNOVAAPIRequest(@"POST", url, authorization, body, @"application/json", ^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
+        if (error || response.statusCode < 200 || response.statusCode >= 300) { completion(nil, SGNOVAAPIError(data, response, error)); return; }
+        SGNOVAAddTrackBatch(playlistID, uris, offset + length, authorization, title, completion);
     });
+}
+static void SGNOVAAddTracksToPlaylist(NSString *playlistID, NSArray<NSString *> *uris, NSString *authorization,
+                                      NSString *title, void (^completion)(NSString *, NSString *)) {
+    SGNOVAAddTrackBatch(playlistID, uris, 0, authorization, title, completion);
 }
 
 static void SGNOVACreateSpotifyPlaylist(NSString *title, NSString *description, NSArray<NSString *> *uris,
@@ -792,7 +838,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *SGNOVATracksFromText(NSS
         NSString *title = [[line substringToIndex:split.location] stringByTrimmingCharactersInSet:trim];
         NSString *artist = [[line substringFromIndex:NSMaxRange(split)] stringByTrimmingCharactersInSet:trim];
         if (title.length && artist.length) [tracks addObject:@{@"title":title, @"artist":artist}];
-        if (tracks.count >= 10) break;
+        if (tracks.count >= 200) break;
     }
     return tracks;
 }
@@ -800,10 +846,14 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *SGNOVATracksFromText(NSS
 static void SGNOVACreatePlaylistForMood(NSString *title, NSString *mood, void (^completion)(NSString *, NSString *)) {
     if (!SGNOVAEngineIsModelLoaded()) { completion(nil, @"NOVA is still loading its local model"); return; }
     SGNOVASetStatus(@"NOVA is curating your playlist", 0.0);
+    NSInteger requestedCount = [NSUserDefaults.standardUserDefaults integerForKey:SGNOVAMaxSongsKey];
+    requestedCount = requestedCount > 0 ? MIN(200, MAX(3, requestedCount)) : 30;
+    NSString *djPrompt = [NSUserDefaults.standardUserDefaults stringForKey:SGNOVACustomPromptKey] ?: @"";
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSString *prompt = [NSString stringWithFormat:
-            @"Create a carefully sequenced Spotify playlist for this request: %@. Return exactly 8 real, released songs. Use one line per song in this exact format: Song Title — Artist. No numbering, no introduction, no commentary, no markdown. Mix recognizable songs with good discoveries. Do not invent songs.", mood];
-        NSString *raw = SGNOVAEngineGenerate(prompt, 220);
+            @"Create a carefully sequenced Spotify playlist for this request: %@. DJ style instructions: %@. Return exactly %ld real, released songs. Use one line per song in this exact format: Song Title — Artist. No numbering, no introduction, no commentary, no markdown. Mix recognizable songs with discoveries, vary artists, avoid duplicates, and make the sequence flow naturally. Do not invent songs.", mood, djPrompt.length ? djPrompt : @"Balance energy, flow, and variety.", (long)requestedCount];
+        NSInteger tokenBudget = MIN(3800, MAX(240, requestedCount * 20 + 100));
+        NSString *raw = SGNOVAEngineGenerate(prompt, tokenBudget);
         NSArray *tracks = SGNOVATracksFromText(raw ?: @"");
         dispatch_async(dispatch_get_main_queue(), ^{
             if (tracks.count < 3) { SGNOVASetStatus(@"Playlist curation failed", 0.0); completion(nil, @"NOVA could not produce enough valid song and artist pairs. Try a more specific mood."); return; }
@@ -842,8 +892,10 @@ static void SGNOVAPresentPlaylistComposer(UIViewController *presenter) {
         [presenter presentViewController:notReady animated:YES completion:nil];
         return;
     }
+    NSInteger savedCount = [NSUserDefaults.standardUserDefaults integerForKey:SGNOVAMaxSongsKey];
+    if (savedCount <= 0) savedCount = 30;
     UIAlertController *composer = [UIAlertController alertControllerWithTitle:@"Create with NOVA"
-        message:@"Describe the sound you want. NOVA will pick songs, find them on Spotify, and save a private playlist to your Library." preferredStyle:UIAlertControllerStyleAlert];
+        message:[NSString stringWithFormat:@"NOVA will curate up to %ld songs using your DJ Studio settings, match them in Spotify, and save a private playlist.", (long)savedCount] preferredStyle:UIAlertControllerStyleAlert];
     [composer addTextFieldWithConfigurationHandler:^(UITextField *field) {
         field.placeholder = @"Playlist name";
         field.text = @"NOVA Mix";
