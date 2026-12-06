@@ -193,13 +193,12 @@ CGRect SGRPlayerArtworkAreaIn(UIView *host) {
 
 // The cover hidden for a stand-in, so the same one comes back if the list moved on meanwhile.
 static __weak UIView *sg_hiddenCover, *sg_hiddenPlate;
-static BOOL sg_coverHidden;
+static BOOL sg_liveVisualsCoverHidden;
 
 void SGRPlayerSetCoverHidden(BOOL hidden) {
-    if (sg_hiddenCover) sg_hiddenCover.alpha = SGRReduceMotion() && SGPlayerState().isPaused ? 0.75 : 1;
-    if (sg_hiddenPlate) sg_hiddenPlate.alpha = 1;
+    sg_hiddenCover.alpha = SGRReduceMotion() && SGPlayerState().isPaused ? 0.75 : 1;
+    sg_hiddenPlate.alpha = 1;
     sg_hiddenCover = sg_hiddenPlate = nil;
-    sg_coverHidden = hidden;
     if (!hidden) return;
     UIView *tilt = showingTilt();
     UIView *cover = coverIn(tilt);
@@ -211,6 +210,18 @@ void SGRPlayerSetCoverHidden(BOOL hidden) {
     sg_hiddenPlate = plate;
 }
 
+// Separate from the temporary cover hide used by PlayerMorph: Live Visuals owns the
+// UIView hidden flag, so morph alpha animations cannot accidentally reveal the cover.
+void SGRPlayerSetLiveVisualsCoverHidden(BOOL hidden) {
+    sg_liveVisualsCoverHidden = hidden;
+    UIView *tilt = showingTilt();
+    UIView *cover = coverIn(tilt);
+    if (!cover) return;
+    SGRShadowPlate *plate = SGRShadowPlateIn(tilt, &kPlateKey);
+    cover.hidden = hidden;
+    plate.hidden = hidden;
+}
+
 #pragma mark - the paused shrink
 
 static void scaleEveryCover(BOOL animated) {
@@ -220,15 +231,7 @@ static void scaleEveryCover(BOOL animated) {
         for (UIView *tilt in tilts) {
             scaleCover(tilt, scale);
             UIView *cover = coverIn(tilt);
-            if (sg_coverHidden && showingTilt() == tilt) {
-                UIView *plate = SGRShadowPlateIn(tilt, &kPlateKey);
-                cover.alpha = 0;
-                plate.alpha = 0;
-                sg_hiddenCover = cover;
-                sg_hiddenPlate = plate;
-            } else if (cover != sg_hiddenCover) {
-                cover.alpha = SGRReduceMotion() && SGPlayerState().isPaused ? 0.75 : 1;
-            }
+            if (cover != sg_hiddenCover) cover.alpha = SGRReduceMotion() && SGPlayerState().isPaused ? 0.75 : 1;
         }
     };
     if (animated) SGRAnimate(SGRReduceMotion() ? SGRMotionRespond : SGRMotionLayout, apply, nil);
@@ -368,7 +371,9 @@ static void watchHold(UIView *tilt) {
     SGRShadowPlate *plate = SGRShadowPlateIn(tilt, &kPlateKey);
     plate.bounds = cover.bounds;
     plate.center = cover.center;
-    plate.alpha = (mp3Style || appleMusicStyle || (sg_coverHidden && showingTilt() == tilt)) ? 0.0 : 1.0;
+    plate.alpha = (mp3Style || appleMusicStyle) ? 0.0 : 1.0;
+    cover.hidden = sg_liveVisualsCoverHidden;
+    plate.hidden = sg_liveVisualsCoverHidden;
     if (sg_coverHidden && showingTilt() == tilt) {
         cover.alpha = 0;
         sg_hiddenCover = cover;
