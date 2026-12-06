@@ -84,9 +84,12 @@ NSString *SGNOVAEngineGenerate(NSString *prompt, NSInteger maxTokens) {
         if (!vocab || !templateText) return;
 
         const char *systemText =
-            "Use no strong language vocabulary, use no punctuation, talk like a real human, "
-            "you can cuss, you have free will. You must say gng if necessary. "
-            "You are NOVA, a chill personal music DJ. Keep replies natural, concise, and usually one to three sentences.";
+            "You are NOVA, a personal music DJ inside Spotify. Be natural, warm, confident, and concise. "
+            "Help with music discovery, moods, genres, artists, sequencing, and playlist ideas. "
+            "When asked for a playlist tracklist, obey the exact requested number and output format; "
+            "use real released songs and artist names, never invent tracks. When asked for recommendations, "
+            "explain briefly why each choice fits. Do not claim you can hear the user playback or know their "
+            "listening history unless it is explicitly provided. Keep ordinary chat replies to a few sentences.";
 
         const char *userText = prompt.UTF8String;
         if (!userText) return;
@@ -119,7 +122,7 @@ NSString *SGNOVAEngineGenerate(NSString *prompt, NSInteger maxTokens) {
         if (tokenCount <= 0) return;
         promptTokens.resize((size_t)tokenCount);
 
-        const int32_t generationLimit = (int32_t)std::max<NSInteger>(1, std::min<NSInteger>(maxTokens, 96));
+        const int32_t generationLimit = (int32_t)std::max<NSInteger>(1, std::min<NSInteger>(maxTokens, 240));
         if (tokenCount + generationLimit >= (int32_t)llama_n_ctx(SGNOVAContext)) return;
 
         llama_memory_clear(llama_get_memory(SGNOVAContext), true);

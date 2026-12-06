@@ -803,7 +803,7 @@ static void SGNOVACreatePlaylistForMood(NSString *title, NSString *mood, void (^
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSString *prompt = [NSString stringWithFormat:
             @"Create a carefully sequenced Spotify playlist for this request: %@. Return exactly 8 real, released songs. Use one line per song in this exact format: Song Title — Artist. No numbering, no introduction, no commentary, no markdown. Mix recognizable songs with good discoveries. Do not invent songs.", mood];
-        NSString *raw = SGNOVAEngineGenerate(prompt, 96);
+        NSString *raw = SGNOVAEngineGenerate(prompt, 220);
         NSArray *tracks = SGNOVATracksFromText(raw ?: @"");
         dispatch_async(dispatch_get_main_queue(), ^{
             if (tracks.count < 3) { SGNOVASetStatus(@"Playlist curation failed", 0.0); completion(nil, @"NOVA could not produce enough valid song and artist pairs. Try a more specific mood."); return; }
@@ -853,46 +853,44 @@ static void SGNOVAPresentPlaylistComposer(UIViewController *presenter) {
         field.placeholder = @"e.g. late night atmospheric rap and slow beats";
         field.autocapitalizationType = UITextAutocapitalizationTypeSentences;
     }];
+    [composer addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = @"Avoid artists, songs, or styles (optional)";
+        field.autocapitalizationType = UITextAutocapitalizationTypeSentences;
+    }];
     [composer addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     [composer addAction:[UIAlertAction actionWithTitle:@"Create playlist" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         NSString *name = [composer.textFields[0].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         NSString *mood = [composer.textFields[1].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        NSString *avoid = [composer.textFields[2].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         if (!mood.length) mood = @"a balanced mix of current favorites and great discoveries";
         if (!name.length) name = @"NOVA Mix";
-        UIAlertController *working = [UIAlertController alertControllerWithTitle:@"NOVA is building your playlist"
-            message:@"Picking songs and matching them in Spotify..." preferredStyle:UIAlertControllerStyleAlert];
-        [composer presentViewController:working animated:YES completion:nil];
-        SGNOVACreatePlaylistForMood(name, mood, ^(NSString *link, NSString *error) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                if (working.presentingViewController) {
-                    [working dismissViewControllerAnimated:YES completion:^{
-                        if (composer.presentingViewController) {
-                            [composer dismissViewControllerAnimated:YES completion:^{
-                                NSString *message = error ?: [NSString stringWithFormat:@"Your playlist is saved in Spotify.\\n\\n%@", link];
-                                UIAlertController *result = [UIAlertController alertControllerWithTitle:error ? @"Could not create playlist" : @"Playlist created" message:message preferredStyle:UIAlertControllerStyleAlert];
-                                [result addAction:[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleCancel handler:nil]];
-                                if (link.length) [result addAction:[UIAlertAction actionWithTitle:@"Open in Spotify" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-                                    NSURL *url = [NSURL URLWithString:[link stringByReplacingOccurrencesOfString:@"https://open.spotify.com/playlist/" withString:@"spotify:playlist:"]];
-                                    if (url) [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
-                                }]];
-                                UIViewController *host = SGNOVATopController();
-                                if (host && !host.presentedViewController) [host presentViewController:result animated:YES completion:nil];
-                            }];
-                        }
-                    }];
-                } else {
-                    UIViewController *host = SGNOVATopController();
-                    if (host && !host.presentedViewController) {
-                        UIAlertController *result = [UIAlertController alertControllerWithTitle:error ? @"Could not create playlist" : @"Playlist created"
-                            message:error ?: [NSString stringWithFormat:@"Your playlist is saved in Spotify.\\n\\n%@", link]
-                            preferredStyle:UIAlertControllerStyleAlert];
+        if (avoid.length) mood = [mood stringByAppendingFormat:@". Avoid these artists, songs, or styles: %@", avoid];
+        UIAlertController *working = [UIAlertController alertControllerWithTitle:@"NOVA is building your playlist" message:@"Curating songs and matching them in Spotify..." preferredStyle:UIAlertControllerStyleAlert];
+        [composer dismissViewControllerAnimated:YES completion:^{
+            UIViewController *host = SGNOVATopController();
+            if (!host || host.presentedViewController) return;
+            [host presentViewController:working animated:YES completion:nil];
+            SGNOVACreatePlaylistForMood(name, mood, ^(NSString *link, NSString *error) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    UIViewController *top = SGNOVATopController();
+                    void (^showResult)(void) = ^{
+                        UIViewController *target = SGNOVATopController();
+                        if (!target || target.presentedViewController) return;
+                        NSString *message = error ?: [NSString stringWithFormat:@"Your playlist is saved in Spotify.\\n\\n%@", link ?: @""];
+                        UIAlertController *result = [UIAlertController alertControllerWithTitle:error ? @"Could not create playlist" : @"Playlist created" message:message preferredStyle:UIAlertControllerStyleAlert];
                         [result addAction:[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleCancel handler:nil]];
-                        [host presentViewController:result animated:YES completion:nil];
-                    }
-                }
-                SGNOVASetStatus(error ?: @"Playlist saved to Spotify", error ? 0.0 : 1.0);
+                        if (link.length) [result addAction:[UIAlertAction actionWithTitle:@"Open in Spotify" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                            NSURL *url = [NSURL URLWithString:[link stringByReplacingOccurrencesOfString:@"https://open.spotify.com/playlist/" withString:@"spotify:playlist:"]];
+                            if (url) [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+                        }]];
+                        [target presentViewController:result animated:YES completion:nil];
+                    };
+                    if (top.presentedViewController == working) [working dismissViewControllerAnimated:YES completion:showResult];
+                    else showResult();
+                    SGNOVASetStatus(error ?: @"Playlist saved to Spotify", error ? 0.0 : 1.0);
+                });
             });
-        });
+        }];
     }]];
     [presenter presentViewController:composer animated:YES completion:nil];
 }
