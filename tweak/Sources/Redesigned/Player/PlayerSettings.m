@@ -16,6 +16,7 @@ static const CGFloat kCardPadding = 16, kCoverSide = 64;
 
 #define SGKeyVisualizerStyle @"spotifyglass.taurus.visualizer.style"
 #define SGNotificationVisualizerStyleDidChange @"com.spotifyglass.taurus.visualizer.styleDidChange"
+#define SGNotificationLiveVisualsDidChange @"com.spotifyglass.taurus.liveVisuals.didChange"
 
 static NSString *SGRVisualizerStyleValue(void) {
   NSString *style = [NSUserDefaults.standardUserDefaults stringForKey:SGKeyVisualizerStyle];
