@@ -811,6 +811,21 @@ static NSData *SGNOVAPlaylistRevisionFromResponse(NSData *data) {
     }
     return nil;
 }
+static void SGNOVAInternalFetchPlaylistRevision(NSString *playlistID, NSDictionary<NSString *, NSString *> *headers,
+                                                void (^completion)(NSData *, NSString *)) {
+    NSString *host = SGNOVAInternalSpclientHost(headers);
+    NSString *path = [NSString stringWithFormat:@"https://%@/playlist/v2/playlist/%@?decorate=revision", host, playlistID];
+    NSURL *url = [NSURL URLWithString:path];
+    SGNOVAInternalRequest(@"GET", url, headers, nil, nil, NO, ^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
+        if (error || response.statusCode < 200 || response.statusCode >= 300) {
+            completion(nil, SGNOVAAPIError(data, response, error));
+            return;
+        }
+        NSData *revision = SGNOVAPlaylistRevisionFromResponse(data);
+        if (!revision.length) { completion(nil, @"Spotify did not return the playlist revision."); return; }
+        completion(revision, nil);
+    });
+}
 static NSString *SGNOVAPlaylistID(void) {
     static const char alphabet[] = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
     uint8_t number[16];
@@ -984,11 +999,14 @@ static void SGNOVAInternalAddTrackBatches(NSString *playlistID, NSArray<NSString
             return;
         }
         NSData *nextRevision = SGNOVAPlaylistRevisionFromResponse(data);
-        if (!nextRevision.length) {
-            completion(nil, @"Spotify accepted the playlist update but did not return its next revision.");
+        if (nextRevision.length) {
+            SGNOVAInternalAddTrackBatches(playlistID, uris, offset + count, nextRevision, headers, completion);
             return;
         }
-        SGNOVAInternalAddTrackBatches(playlistID, uris, offset + count, nextRevision, headers, completion);
+        SGNOVAInternalFetchPlaylistRevision(playlistID, headers, ^(NSData *fetchedRevision, NSString *revisionError) {
+            if (revisionError) { completion(nil, revisionError); return; }
+            SGNOVAInternalAddTrackBatches(playlistID, uris, offset + count, fetchedRevision, headers, completion);
+        });
       });
 }
 static void SGNOVACreateSpotifyPlaylist(NSString *title, NSString *description, NSArray<NSString *> *uris,
@@ -1012,11 +1030,14 @@ static void SGNOVACreateSpotifyPlaylist(NSString *title, NSString *description, 
             return;
         }
         NSData *revision = SGNOVAPlaylistRevisionFromResponse(data);
-        if (!revision.length) {
-            completion(nil, @"Spotify created no usable playlist revision. NOVA stopped before adding tracks.");
+        if (revision.length) {
+            SGNOVAInternalAddTrackBatches(playlistID, uris, 0, revision, headers, completion);
             return;
         }
-        SGNOVAInternalAddTrackBatches(playlistID, uris, 0, revision, headers, completion);
+        SGNOVAInternalFetchPlaylistRevision(playlistID, headers, ^(NSData *fetchedRevision, NSString *revisionError) {
+            if (revisionError) { completion(nil, revisionError); return; }
+            SGNOVAInternalAddTrackBatches(playlistID, uris, 0, fetchedRevision, headers, completion);
+        });
       });
 }
 static NSArray<NSDictionary<NSString *, NSString *> *> *SGNOVATracksFromText(NSString *text) {
