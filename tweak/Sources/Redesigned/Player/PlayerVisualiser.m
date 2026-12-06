@@ -145,9 +145,12 @@ static CAGradientLayer *fill(CAShapeLayer *shape) {
     _laserShape.lineWidth = 1.25;
     _laserShape.lineCap = kCALineCapRound;
     _laserShape.lineJoin = kCALineJoinRound;
-    _laserShape.shadowColor = UIColor.cyanColor.CGColor;
-    _laserShape.shadowOpacity = 0.9;
-    _laserShape.shadowRadius = 7;
+    // Avoid an expensive blurred shadow over the entire multi-segment path.
+    // The animated color and bright stroke provide the laser edge without offscreen blur passes.
+    _laserShape.shadowOpacity = 0;
+    _laserShape.shadowRadius = 0;
+    _laserShape.lineWidth = 1.4;
+    _laserShape.allowsEdgeAntialiasing = YES;
     _laserShape.actions = noActions();
     [_content.layer addSublayer:_laserShape];
     [self addSubview:_content];
@@ -543,6 +546,47 @@ static void shapeNebula(CAShapeLayer *layer, const float *bands, CGFloat width, 
     }
     _laserBasePath = CGPathCreateCopy(path);
     CGPathRelease(path);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _laserShape.path = _laserBasePath;
+    [CATransaction commit];
+}
+
+- (void)setLaserShowActive:(BOOL)active {
+    NSString *rotationKey = @"sg.laser.rotation";
+    NSString *colorKey = @"sg.laser.color";
+    if (!active) {
+        [_laserShape removeAnimationForKey:rotationKey];
+        [_laserShape removeAnimationForKey:colorKey];
+        return;
+    }
+    if (![_laserShape animationForKey:rotationKey]) {
+        CABasicAnimation *rotation = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
+        rotation.fromValue = @0;
+        rotation.toValue = @(M_PI * 2.0);
+        rotation.duration = 2.25;
+        rotation.repeatCount = HUGE_VALF;
+        rotation.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
+        rotation.removedOnCompletion = NO;
+        [_laserShape addAnimation:rotation forKey:rotationKey];
+    }
+    if (![_laserShape animationForKey:colorKey]) {
+        CAKeyframeAnimation *colors = [CAKeyframeAnimation animationWithKeyPath:@"strokeColor"];
+        colors.values = @[
+            (id)[UIColor colorWithRed:0.05 green:0.85 blue:1 alpha:1].CGColor,
+            (id)[UIColor colorWithRed:0.72 green:0.18 blue:1 alpha:1].CGColor,
+            (id)[UIColor colorWithRed:1 green:0.12 blue:0.42 alpha:1].CGColor,
+            (id)[UIColor colorWithRed:1 green:0.72 blue:0.08 alpha:1].CGColor,
+            (id)[UIColor colorWithRed:0.08 green:1 blue:0.62 alpha:1].CGColor,
+            (id)[UIColor colorWithRed:0.05 green:0.85 blue:1 alpha:1].CGColor
+        ];
+        colors.duration = 3.0;
+        colors.repeatCount = HUGE_VALF;
+        colors.calculationMode = kCAAnimationLinear;
+        colors.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
+        colors.removedOnCompletion = NO;
+        [_laserShape addAnimation:colors forKey:colorKey];
+    }
 }
 
 - (void)draw {
@@ -604,22 +648,13 @@ static void shapeNebula(CAShapeLayer *layer, const float *bands, CGFloat width, 
         _pulseLayer.opacity = 0;
     }
 
+    [self setLaserShowActive:laserShow];
     if (laserShow) {
         CGFloat energy = MIN(1.0, MAX(0.0, (_front[0] + _front[1] + _front[2] + _front[3]) * 0.25));
-        CGFloat time = CACurrentMediaTime();
-        CGFloat rotation = time * 0.42 + energy * 0.12;
-        CGFloat scale = 0.92 + energy * 0.18;
-        _laserShape.path = _laserBasePath;
-        _laserShape.transform = CATransform3DConcat(CATransform3DMakeRotation(rotation, 0, 0, 1),
-                                                     CATransform3DMakeScale(scale, scale, 1));
-        _laserShape.opacity = 0.45f + energy * 0.55f;
-        CGFloat hue = fmod(time * 0.075, 1.0);
-        _laserShape.strokeColor = [UIColor colorWithHue:hue saturation:0.96 brightness:1 alpha:0.98].CGColor;
-        _laserShape.shadowOpacity = 0;
-        _laserShape.lineWidth = 1.35 + energy * 0.7;
+        // Geometry, color cycling and rotation are cached/animated by Core Animation.
+        // The display-link only feeds a cheap audio-reactive opacity envelope.
+        _laserShape.opacity = 0.58f + energy * 0.42f;
     } else {
-        _laserShape.path = nil;
-        _laserShape.transform = CATransform3DIdentity;
         _laserShape.opacity = 0;
     }
     [CATransaction commit];
@@ -656,7 +691,11 @@ void SGRPlayerVisualiserUpdate(void) {
     SGRArtworkField *field = SGRPlayerField();
     BOOL liveVisuals = ![SGRPlayerLiveVisualsMode() isEqualToString:@"Off"];
     BOOL wanted = field && ((SGRPlayerVisualizerBackgroundSelected() && !SGRPlayerMotionShowing()) || liveVisuals);
-    if (field) field.artworkSuppressed = ![SGRPlayerLiveVisualsMode() isEqualToString:@"Off"];
+    // The album cover is a separate Spotify view above the background field.
+    // Hide it independently while Live Visuals is active; PlayerArtwork.x keeps
+    // newly laid-out cover cells hidden until the mode is turned off.
+    SGRPlayerSetCoverHidden(liveVisuals);
+    if (field) field.artworkSuppressed = liveVisuals;
     if (!wanted) {
         SGRVisualiserView *old = sg_view;
         sg_view = nil;
