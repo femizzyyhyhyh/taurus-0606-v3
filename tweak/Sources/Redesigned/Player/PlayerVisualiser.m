@@ -85,6 +85,7 @@ static NSDictionary *noActions(void) {
     CGPathRef _laserBasePath;
     CGSize _laserPathSize;
     NSUInteger _palette;
+    BOOL _laserShowActive;
     NSString *_style;
 }
 
@@ -612,7 +613,9 @@ static void shapeNebula(CAShapeLayer *layer, const float *bands, CGFloat width, 
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
 
-    if (visualizerBackground) {
+    // Laser Show is a dedicated black-stage renderer. Do not rebuild the regular
+    // visualizer's waveform paths while the laser overlay is active.
+    if (visualizerBackground && !laserShow) {
         if ([style isEqualToString:@"Bars"]) {
             _backFill.opacity = 0.45f;
             shapeBars(_backShape, _back, bounds.size.width, baseline, foot, screen * kBackHeight, rest * 1.5);
@@ -657,7 +660,10 @@ static void shapeNebula(CAShapeLayer *layer, const float *bands, CGFloat width, 
         _pulseLayer.opacity = 0;
     }
 
-    [self setLaserShowActive:laserShow];
+    if (laserShow != _laserShowActive) {
+        _laserShowActive = laserShow;
+        [self setLaserShowActive:laserShow];
+    }
     if (laserShow) {
         CGFloat energy = MIN(1.0, MAX(0.0, (_front[0] + _front[1] + _front[2] + _front[3]) * 0.25));
         // Geometry, color cycling and rotation are cached/animated by Core Animation.
