@@ -321,7 +321,7 @@ static void SGNOVAInstallFloatingBubble(void) {
     if (SGNOVABubble && SGNOVABubble.superview == window) { [window bringSubviewToFront:SGNOVABubble]; return; }
     [SGNOVABubble removeFromSuperview];
     SGNOVABubbleWindow = window;
-    SGNOVABubble = [[SGNOVABubbleView alloc] initWithFrame:CGRectMake(window.bounds.size.width - 76, window.safeAreaInsets.top + 150, 58, 58)];
+    SGNOVABubble = [[SGNOVABubbleView alloc] initWithFrame:CGRectMake(window.bounds.size.width - 76, window.bounds.size.height - window.safeAreaInsets.bottom - 150, 58, 58)];
     NSString *saved = [NSUserDefaults.standardUserDefaults objectForKey:SGNOVAFloatingPositionKey];
     if ([saved isKindOfClass:NSString.class]) {
         CGPoint point = CGPointFromString(saved);
@@ -414,7 +414,7 @@ static void SGNOVAScrollToBottom(UITableView *table, NSUInteger count) {
     _table.dataSource = self;
     _table.delegate = self;
     [_table registerClass:SGNOVAMessageCell.class forCellReuseIdentifier:@"message"];
-    UIView *welcome = [[UIView alloc] initWithFrame:CGRectMake(0, 0, UIScreen.mainScreen.bounds.size.width, 294)];
+    UIView *welcome = [[UIView alloc] initWithFrame:CGRectMake(0, 0, CGRectGetWidth(self.view.bounds), 320)];
     welcome.backgroundColor = UIColor.clearColor;
     UILabel *eyebrow = [UILabel new];
     eyebrow.frame = CGRectMake(20, 18, 250, 18);
@@ -424,24 +424,30 @@ static void SGNOVAScrollToBottom(UITableView *table, NSUInteger count) {
     eyebrow.attributedText = [[NSAttributedString alloc] initWithString:eyebrow.text attributes:@{NSKernAttributeName:@1.4, NSForegroundColorAttributeName:eyebrow.textColor, NSFontAttributeName:eyebrow.font}];
     [welcome addSubview:eyebrow];
     UILabel *headline = [UILabel new];
-    headline.frame = CGRectMake(20, 43, 320, 42);
+    headline.frame = CGRectMake(20, 43, CGRectGetWidth(self.view.bounds) - 40, 42);
     headline.text = @"What are we feeling?";
     headline.textColor = UIColor.whiteColor;
     headline.font = [UIFont systemFontOfSize:27 weight:UIFontWeightBlack];
     [welcome addSubview:headline];
     UILabel *subhead = [UILabel new];
-    subhead.frame = CGRectMake(20, 86, UIScreen.mainScreen.bounds.size.width - 40, 38);
+    subhead.frame = CGRectMake(20, 91, CGRectGetWidth(self.view.bounds) - 40, 42);
+    subhead.numberOfLines = 2;
+    subhead.lineBreakMode = NSLineBreakByWordWrapping;
     subhead.text = @"Pick a vibe and NOVA will build the soundtrack.";
     subhead.textColor = [UIColor colorWithWhite:0.68 alpha:1];
     subhead.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
     [welcome addSubview:subhead];
-    NSArray<NSString *> *quickTitles = @[@"🌙  Late night", @"⚡  High energy", @"🎧  Deep focus", @"✨  New discoveries"];
+    NSArray<NSString *> *quickTitles = @[@"Late night", @"High energy", @"Deep focus", @"New discoveries"];
     for (NSInteger i = 0; i < quickTitles.count; i++) {
-        UIButton *quick = [UIButton buttonWithType:UIButtonTypeSystem];
-        quick.frame = CGRectMake(20, 137 + (i / 2) * 54, (UIScreen.mainScreen.bounds.size.width - 52) / 2, 44);
+        UIButton *quick = [UIButton buttonWithType:UIButtonTypeCustom];
+        quick.frame = CGRectMake(20 + (i % 2) * ((CGRectGetWidth(self.view.bounds) - 52) / 2 + 12), 145 + (i / 2) * 54, (CGRectGetWidth(self.view.bounds) - 52) / 2, 44);
         [quick setTitle:quickTitles[(NSUInteger)i] forState:UIControlStateNormal];
         [quick setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         quick.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+        quick.titleLabel.textAlignment = NSTextAlignmentCenter;
+        quick.titleLabel.adjustsFontSizeToFitWidth = YES;
+        quick.titleLabel.minimumScaleFactor = 0.8;
+        quick.contentEdgeInsets = UIEdgeInsetsMake(0, 6, 0, 6);
         quick.backgroundColor = [UIColor colorWithWhite:1 alpha:0.075];
         quick.layer.cornerRadius = 14;
         quick.layer.borderWidth = 1;
@@ -451,7 +457,7 @@ static void SGNOVAScrollToBottom(UITableView *table, NSUInteger count) {
         [welcome addSubview:quick];
     }
     UIButton *intro = [UIButton buttonWithType:UIButtonTypeSystem];
-    intro.frame = CGRectMake(20, 253, UIScreen.mainScreen.bounds.size.width - 40, 34);
+    intro.frame = CGRectMake(20, 265, CGRectGetWidth(self.view.bounds) - 40, 34);
     [intro setTitle:@"  Play a DJ intro" forState:UIControlStateNormal];
     [intro setImage:[UIImage systemImageNamed:@"waveform"] forState:UIControlStateNormal];
     [intro setTitleColor:[UIColor colorWithRed:0.79 green:0.69 blue:1 alpha:1] forState:UIControlStateNormal];
@@ -538,6 +544,16 @@ static void SGNOVAScrollToBottom(UITableView *table, NSUInteger count) {
 - (void)statusChanged {
     _status.text = SGNOVACurrentStatus;
 }
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    UIView *header = _table.tableHeaderView;
+    if (header && fabs(header.frame.size.width - CGRectGetWidth(_table.bounds)) > 1.0) {
+        CGRect frame = header.frame;
+        frame.size.width = CGRectGetWidth(_table.bounds);
+        header.frame = frame;
+        _table.tableHeaderView = header;
+    }
+}
 - (void)keyboardChanged:(NSNotification *)note {
     CGRect end = [note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
     CGRect local = [self.view convertRect:end fromView:nil];
@@ -582,6 +598,14 @@ static void SGNOVAScrollToBottom(UITableView *table, NSUInteger count) {
     _send.enabled = NO;
     [_table reloadData];
     SGNOVAScrollToBottom(_table, SGNOVAMessages.count + 1);
+    NSString *lower = text.lowercaseString;
+    BOOL asksForPlaylist = ([lower containsString:@"playlist"] || [lower containsString:@"mix"]) &&
+        ([lower containsString:@"make"] || [lower containsString:@"create"] || [lower containsString:@"generate"] ||
+         [lower containsString:@"build"] || [lower containsString:@"put together"] || [lower containsString:@"curate"]);
+    if (asksForPlaylist) {
+        [self createPlaylistFromChatRequest:text];
+        return;
+    }
     NSString *prompt = SGNOVAPromptWithHistory();
     SGNOVASetStatus(@"NOVA is thinking", 0.0);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -597,6 +621,39 @@ static void SGNOVAScrollToBottom(UITableView *table, NSUInteger count) {
             SGNOVAScrollToBottom(self->_table, SGNOVAMessages.count);
             SGNOVASpeak(answer);
         });
+    });
+}
+- (void)createPlaylistFromChatRequest:(NSString *)request {
+    NSInteger requested = [NSUserDefaults.standardUserDefaults integerForKey:SGNOVAMaxSongsKey];
+    if (requested <= 0) requested = 30;
+    NSRegularExpression *expression = [NSRegularExpression regularExpressionWithPattern:@"\\b([0-9]{1,3})\\s*(?:-?\\s*)?(?:songs?|tracks?)\\b" options:NSRegularExpressionCaseInsensitive error:nil];
+    NSTextCheckingResult *match = [expression firstMatchInString:request options:0 range:NSMakeRange(0, request.length)];
+    if (match.numberOfRanges > 1) {
+        NSInteger parsed = [[request substringWithRange:[match rangeAtIndex:1]] integerValue];
+        if (parsed >= 3) requested = MIN(200, parsed);
+    }
+    NSString *title = @"NOVA Mix";
+    [_table reloadData];
+    SGNOVAScrollToBottom(_table, SGNOVAMessages.count + 1);
+    SGNOVASetStatus(@"NOVA is creating your playlist", 0.0);
+    SGNOVACreatePlaylistForMood(title, request, requested, ^(NSString *link, NSString *error) {
+        self->_generating = NO;
+        self->_send.enabled = YES;
+        NSString *reply = error ?: [NSString stringWithFormat:@"Your %@-song playlist is ready in Spotify.\\n%@", @(requested), link ?: @""];
+        [SGNOVALoadMessages() addObject:@{@"role":@"nova", @"text":reply}];
+        SGNOVASaveMessages();
+        SGNOVASetStatus(error ?: @"Playlist saved to Spotify", error ? 0.0 : 1.0);
+        [self->_table reloadData];
+        SGNOVAScrollToBottom(self->_table, SGNOVAMessages.count);
+        if (link.length) {
+            UIAlertController *result = [UIAlertController alertControllerWithTitle:@"NOVA playlist ready" message:reply preferredStyle:UIAlertControllerStyleAlert];
+            [result addAction:[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleCancel handler:nil]];
+            [result addAction:[UIAlertAction actionWithTitle:@"Open playlist" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+                NSURL *url = [NSURL URLWithString:[link stringByReplacingOccurrencesOfString:@"https://open.spotify.com/playlist/" withString:@"spotify:playlist:"]];
+                if (url) [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+            }]];
+            if (!self.presentedViewController && !self.isBeingDismissed) [self presentViewController:result animated:YES completion:nil];
+        }
     });
 }
 - (void)quickPrompt:(UIButton *)sender {
@@ -652,6 +709,8 @@ static void SGNOVAPresentChatWithDraft(NSString *draft) {
     if (SGNOVAChatController) return;
     UIViewController *host = SGNOVATopController();
     if (!host) return;
+    SGNOVARemoveFloatingBubble();
+    SGNOVARemoveFloatingBubble();
     SGNOVAChatViewController *chat = [SGNOVAChatViewController new];
     chat.modalPresentationStyle = UIModalPresentationFullScreen;
     SGNOVAChatController = chat;
@@ -803,7 +862,7 @@ static void SGNOVASearchPlaylistTrack(NSArray<NSDictionary<NSString *, NSString 
     if (index >= tracks.count) { completion([uris copy], nil); return; }
     NSDictionary *track = tracks[index];
     NSURLComponents *components = [NSURLComponents componentsWithString:@"https://api.spotify.com/v1/search"];
-    NSString *query = [NSString stringWithFormat:@"track:%@ artist:%@", track[@"title"], track[@"artist"]];
+    NSString *query = [NSString stringWithFormat:@"%@ %@", track[@"title"], track[@"artist"]];
     components.queryItems = @[[NSURLQueryItem queryItemWithName:@"q" value:query],
                               [NSURLQueryItem queryItemWithName:@"type" value:@"track"],
                               [NSURLQueryItem queryItemWithName:@"limit" value:@"1"]];
@@ -843,10 +902,10 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *SGNOVATracksFromText(NSS
     return tracks;
 }
 
-static void SGNOVACreatePlaylistForMood(NSString *title, NSString *mood, void (^completion)(NSString *, NSString *)) {
+static void SGNOVACreatePlaylistForMood(NSString *title, NSString *mood, NSInteger requestedOverride, void (^completion)(NSString *, NSString *)) {
     if (!SGNOVAEngineIsModelLoaded()) { completion(nil, @"NOVA is still loading its local model"); return; }
     SGNOVASetStatus(@"NOVA is curating your playlist", 0.0);
-    NSInteger requestedCount = [NSUserDefaults.standardUserDefaults integerForKey:SGNOVAMaxSongsKey];
+    NSInteger requestedCount = requestedOverride > 0 ? requestedOverride : [NSUserDefaults.standardUserDefaults integerForKey:SGNOVAMaxSongsKey];
     requestedCount = requestedCount > 0 ? MIN(200, MAX(3, requestedCount)) : 30;
     NSString *djPrompt = [NSUserDefaults.standardUserDefaults stringForKey:SGNOVACustomPromptKey] ?: @"";
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
