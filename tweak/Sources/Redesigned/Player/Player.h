@@ -45,6 +45,7 @@ UIView *SGRPlayerCoverList(void);
 CGRect SGRPlayerCoverFrameIn(UIView *host);
 CGRect SGRPlayerArtworkAreaIn(UIView *host);
 void SGRPlayerSetCoverHidden(BOOL hidden);
+void SGRPlayerSetLiveVisualsCoverHidden(BOOL hidden);
 CGFloat SGRPlayerCoverScale(void);
 
 #pragma mark - the lyrics in the player (PlayerLyrics.x)
