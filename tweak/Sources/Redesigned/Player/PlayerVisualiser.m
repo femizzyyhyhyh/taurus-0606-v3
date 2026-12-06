@@ -786,12 +786,6 @@ static void shapeNebula(CAShapeLayer *layer, const float *bands, CGFloat width, 
     if (laserShow != _laserShowActive) {
         _laserShowActive = laserShow;
         [self setLaserShowActive:laserShow];
-    } else if (laserShow &&
-               (![_laserShape animationForKey:@"sg.laser.rotation"] ||
-                ![_laserShape animationForKey:@"sg.laser.color"])) {
-        // Recover if Core Animation drops an animation during a layer lifecycle change.
-        // Existing animations are never restarted by audio ticks.
-        [self setLaserShowActive:YES];
     }
     CALayer *stageMask = laserShow ? _laserFadeMask : nil;
     if (_content.layer.mask != stageMask) _content.layer.mask = stageMask;
@@ -799,8 +793,13 @@ static void shapeNebula(CAShapeLayer *layer, const float *bands, CGFloat width, 
         CGFloat energy = MIN(1.0, MAX(0.0, (_front[0] + _front[1] + _front[2] + _front[3]) * 0.25));
         CGFloat kick = MIN(1.0, MAX(0.0, _laserKickPulse));
         CGFloat scale = 1.0 + kick * 0.13 + energy * 0.035;
+        NSString *animation = SGRLaserStyle();
+        CGFloat angle = _laserRotation;
+        if ([animation isEqualToString:@"Prism"]) angle *= 0.72;
+        else if ([animation isEqualToString:@"Fan"]) angle = sin(_laserRotation * 0.48) * 0.72;
+        else if ([animation isEqualToString:@"Orbit"]) angle *= -1.35;
         CATransform3D transform = CATransform3DMakeScale(scale, scale, 1);
-        _laserShape.transform = CATransform3DRotate(transform, _laserRotation, 0, 0, 1);
+        _laserShape.transform = CATransform3DRotate(transform, angle, 0, 0, 1);
         _laserShape.strokeColor = [UIColor colorWithHue:_laserHue saturation:0.96 brightness:1 alpha:1].CGColor;
         _laserShape.lineWidth = 1.8 + kick * 1.5;
         _laserShape.opacity = 0.72f + energy * 0.18f + kick * 0.10f;
