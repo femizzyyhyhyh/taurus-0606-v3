@@ -385,6 +385,7 @@ static void SGNOVAScrollToBottom(UITableView *table, NSUInteger count) {
     _status.text = SGNOVAModelStatusText();
     _status.textColor = [UIColor colorWithWhite:0.7 alpha:1];
     _status.font = [UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
+    _status.lineBreakMode = NSLineBreakByTruncatingTail;
     [top addSubview:_status];
 
     _playlist = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -512,6 +513,7 @@ static void SGNOVAScrollToBottom(UITableView *table, NSUInteger count) {
         [brand.topAnchor constraintEqualToAnchor:top.topAnchor constant:5],
         [_status.leadingAnchor constraintEqualToAnchor:brand.leadingAnchor],
         [_status.topAnchor constraintEqualToAnchor:brand.bottomAnchor constant:1],
+        [_status.trailingAnchor constraintLessThanOrEqualToAnchor:_playlist.leadingAnchor constant:-8],
         [_settings.trailingAnchor constraintEqualToAnchor:top.trailingAnchor],
         [_settings.centerYAnchor constraintEqualToAnchor:top.centerYAnchor],
         [_settings.widthAnchor constraintEqualToConstant:36],
