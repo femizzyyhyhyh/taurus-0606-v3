@@ -40,13 +40,15 @@ static void SGRSetVisualizerStyleValue(NSString *style) {
 - (instancetype)init {
   if (!(self = [super initWithStyle:UITableViewStyleInsetGrouped])) return nil;
   self.title = @"Visualizer style";
-  _styles = @[ @"Hills", @"Nebula", @"Bars", @"Halo", @"Orbit" ];
+  _styles = @[ @"Hills", @"Nebula", @"Bars", @"Halo", @"Orbit", @"Flashing Screen", @"Laser Show" ];
   _descriptions = @[
-    @"Fallback hills over Fluid held still",
+    @"Soft audio-reactive hills",
     @"GPU nebula shader",
     @"GPU bars shader",
     @"GPU halo shader",
-    @"Radial orbit visualiser"
+    @"Radial orbit visualiser",
+    @"Gentle bass-reactive screen glow; deliberately avoids rapid strobing",
+    @"Audio-reactive geometric laser beams and rotating 3D-style tunnels"
   ];
   return self;
 }
@@ -69,7 +71,7 @@ static void SGRSetVisualizerStyleValue(NSString *style) {
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
   #pragma unused(tableView, section)
-  return @"Nebula, Bars and Halo compile on the GPU. Hills remains available as a fallback.";
+  return @"Flashing Screen uses a restrained bass-reactive glow, not a rapid strobe. Reduce Motion further limits the effect. Laser Show draws simulated on-screen beams; it does not use real lasers.";
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -463,7 +465,7 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
   });
   lyricsSource.visible = lyricsBlur.visible;
 
-  SGModRow *visualizerStyle = SGPageRow(@"Visualizer style", ^UIViewController *{
+  SGModRow *visualizerStyle = SGPageRow(@"Live Visuals", ^UIViewController *{
     return [[SGRVisualizerStylePickerController alloc] init];
   });
   visualizerStyle.value = ^NSString *{

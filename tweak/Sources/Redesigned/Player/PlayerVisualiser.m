@@ -60,7 +60,8 @@ static NSDictionary *noActions(void) {
 @implementation SGRVisualiserView {
     UIView *_content;
     CAGradientLayer *_backFill, *_frontFill;
-    CAShapeLayer *_backShape, *_frontShape;
+    CAShapeLayer *_backShape, *_frontShape, *_laserShape;
+    CALayer *_pulseLayer;
     UIVisualEffectView *_lyricsBlur;
     UIViewPropertyAnimator *_lyricsBlurAnimator;
     BOOL _lyricsRequested;
@@ -119,6 +120,22 @@ static CAGradientLayer *fill(CAShapeLayer *shape) {
     _frontShape = [CAShapeLayer layer];
     _frontFill = fill(_frontShape);
     [_content.layer addSublayer:_frontFill];
+    _pulseLayer = [CALayer layer];
+    _pulseLayer.backgroundColor = [UIColor colorWithHue:0.76 saturation:0.72 brightness:1 alpha:1].CGColor;
+    _pulseLayer.opacity = 0;
+    _pulseLayer.actions = noActions();
+    [_content.layer addSublayer:_pulseLayer];
+    _laserShape = [CAShapeLayer layer];
+    _laserShape.fillColor = UIColor.clearColor.CGColor;
+    _laserShape.strokeColor = UIColor.whiteColor.CGColor;
+    _laserShape.lineWidth = 1.25;
+    _laserShape.lineCap = kCALineCapRound;
+    _laserShape.lineJoin = kCALineJoinRound;
+    _laserShape.shadowColor = UIColor.cyanColor.CGColor;
+    _laserShape.shadowOpacity = 0.9;
+    _laserShape.shadowRadius = 7;
+    _laserShape.actions = noActions();
+    [_content.layer addSublayer:_laserShape];
     [self addSubview:_content];
     _lyricsBlur = [[UIVisualEffectView alloc] initWithEffect:nil];
     _lyricsBlur.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
@@ -212,6 +229,8 @@ static CAGradientLayer *fill(CAShapeLayer *shape) {
     _frontFill.frame = bounds;
     _backShape.frame = bounds;
     _frontShape.frame = bounds;
+    _pulseLayer.frame = bounds;
+    _laserShape.frame = bounds;
     [self draw];
 }
 
@@ -498,12 +517,67 @@ static void shapeNebula(CAShapeLayer *layer, const float *bands, CGFloat width, 
         _backFill.opacity = 0.65f;
         shapeNebula(_backShape, _back, bounds.size.width, baseline, foot, screen * (kBackHeight * 1.15), rest * 2.0, YES);
         shapeNebula(_frontShape, _front, bounds.size.width, baseline, foot, screen * (kFrontHeight * 1.15), rest * 1.4, NO);
+    } else if ([style isEqualToString:@"Flashing Screen"]) {
+        _backFill.opacity = 0;
+        _frontFill.opacity = 0;
+        _backShape.path = nil;
+        _frontShape.path = nil;
+        _laserShape.path = nil;
+        float bass = (_front[0] + _front[1] + _front[2]) / 3.0f;
+        // A restrained bass-following glow, not a rapid strobe. Reduce Motion lowers it further.
+        float cap = SGRReduceMotion() ? 0.035f : 0.12f;
+        _pulseLayer.opacity = (float)MIN(cap, 0.012f + bass * cap);
+        CGFloat hue = fmod(CACurrentMediaTime() * 0.035, 1.0);
+        _pulseLayer.backgroundColor = [UIColor colorWithHue:hue saturation:0.62 brightness:0.95 alpha:1].CGColor;
+    } else if ([style isEqualToString:@"Laser Show"]) {
+        _backFill.opacity = 0;
+        _frontFill.opacity = 0;
+        _backShape.path = nil;
+        _frontShape.path = nil;
+        _pulseLayer.opacity = 0;
+        CGFloat w = bounds.size.width, h = bounds.size.height;
+        CGFloat cx = w * 0.5, cy = h * 0.43;
+        CGFloat energy = MIN(1.0, MAX(0.0, (_front[0] + _front[1] + _front[2] + _front[3]) * 0.25));
+        CGFloat spread = 0.22 + energy * 0.16;
+        CGFloat rotation = CACurrentMediaTime() * (0.22 + energy * 0.5);
+        CGMutablePathRef laser = CGPathCreateMutable();
+        for (int ring = 0; ring < 5; ring++) {
+            CGFloat depth = (ring + 1) / 5.0;
+            CGFloat rw = w * (0.10 + depth * spread);
+            CGFloat rh = h * (0.07 + depth * 0.22);
+            CGFloat angle = rotation * (ring % 2 ? -0.55 : 0.55) + ring * 0.16;
+            CGPoint corners[4] = {
+                CGPointMake(cx + cos(angle) * -rw - sin(angle) * -rh, cy + sin(angle) * -rw + cos(angle) * -rh),
+                CGPointMake(cx + cos(angle) * rw - sin(angle) * -rh, cy + sin(angle) * rw + cos(angle) * -rh),
+                CGPointMake(cx + cos(angle) * rw - sin(angle) * rh, cy + sin(angle) * rw + cos(angle) * rh),
+                CGPointMake(cx + cos(angle) * -rw - sin(angle) * rh, cy + sin(angle) * -rw + cos(angle) * rh)
+            };
+            CGPathMoveToPoint(laser, NULL, corners[0].x, corners[0].y);
+            for (int j = 1; j < 4; j++) CGPathAddLineToPoint(laser, NULL, corners[j].x, corners[j].y);
+            CGPathCloseSubpath(laser);
+        }
+        for (int beam = 0; beam < 12; beam++) {
+            CGFloat angle = rotation * 0.7 + (CGFloat)(2.0 * M_PI * beam / 12.0);
+            CGFloat reach = MIN(w, h) * (0.22 + energy * 0.20);
+            CGPathMoveToPoint(laser, NULL, cx, cy);
+            CGPathAddLineToPoint(laser, NULL, cx + cos(angle) * reach * 1.8, cy + sin(angle) * reach);
+        }
+        _laserShape.path = laser;
+        CGPathRelease(laser);
+        CGFloat hue = fmod(CACurrentMediaTime() * 0.055, 1.0);
+        _laserShape.strokeColor = [UIColor colorWithHue:hue saturation:0.92 brightness:1 alpha:0.94].CGColor;
+        _laserShape.shadowColor = _laserShape.strokeColor;
+        _laserShape.lineWidth = 1.0 + energy * 1.2;
     } else {
         _backFill.opacity = 0.55f;
         _backShape.fillRule = kCAFillRuleNonZero;
         _frontShape.fillRule = kCAFillRuleNonZero;
         shapeHills(_backShape, _back, bounds.size.width, baseline, foot, screen * kBackHeight, rest * 1.5);
         shapeHills(_frontShape, _front, bounds.size.width, baseline, foot, screen * kFrontHeight, rest);
+    }
+    if (![style isEqualToString:@"Flashing Screen"] && ![style isEqualToString:@"Laser Show"]) {
+        _pulseLayer.opacity = 0;
+        _laserShape.path = nil;
     }
     [CATransaction commit];
 }
