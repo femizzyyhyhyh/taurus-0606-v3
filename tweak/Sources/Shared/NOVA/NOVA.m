@@ -852,7 +852,7 @@ static void SGNOVACreatePlaylistForMood(NSString *title, NSString *mood, void (^
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSString *prompt = [NSString stringWithFormat:
             @"Create a carefully sequenced Spotify playlist for this request: %@. DJ style instructions: %@. Return exactly %ld real, released songs. Use one line per song in this exact format: Song Title — Artist. No numbering, no introduction, no commentary, no markdown. Mix recognizable songs with discoveries, vary artists, avoid duplicates, and make the sequence flow naturally. Do not invent songs.", mood, djPrompt.length ? djPrompt : @"Balance energy, flow, and variety.", (long)requestedCount];
-        NSInteger tokenBudget = MIN(3800, MAX(240, requestedCount * 20 + 100));
+        NSInteger tokenBudget = MIN(3400, MAX(240, requestedCount * 16 + 100));
         NSString *raw = SGNOVAEngineGenerate(prompt, tokenBudget);
         NSArray *tracks = SGNOVATracksFromText(raw ?: @"");
         dispatch_async(dispatch_get_main_queue(), ^{
