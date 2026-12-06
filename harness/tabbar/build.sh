@@ -5,6 +5,12 @@ SRC=${SRC:-$(cd "$(dirname "$0")/../../tweak/Sources" && pwd)}
 OUT=$(dirname "$0")/build
 rm -rf "$OUT"; mkdir -p "$OUT/gen" "$OUT/TabBarHarness.app"
 
+# Exercise the scroll threshold logic independently of UIKit before building the visual harness.
+clang -std=c11 -Wall -Wextra -Werror -I"$SRC/Redesigned/Navbar" \
+    "$(dirname "$0")/minimize-check.c" -o "$OUT/minimize-check"
+"$OUT/minimize-check"
+
+
 for f in Redesigned/Navbar/TabBar.x Redesigned/NowPlayingBar/NowPlayingBar.x; do
     name=$(basename "$f" .x)
     "$THEOS/bin/logos.pl" -c generator=internal "$SRC/$f" > "$OUT/gen/$name.m"
