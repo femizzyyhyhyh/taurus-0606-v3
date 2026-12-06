@@ -18,6 +18,14 @@ UIView *SGRArtistPageOf(UIView *view) {
     return nil;
 }
 
+static BOOL isArtistPageCell(UIView *cell) {
+    for (UIView *v = cell.superview; v; v = v.superview) {
+        if ([v isKindOfClass:UICollectionViewCell.class]) return NO;
+        if ([v.accessibilityIdentifier isEqualToString:kPageIdentifier]) return YES;
+    }
+    return NO;
+}
+
 #pragma mark - the page's field
 
 static SGRArtworkField *fieldOn(UIView *view) {
@@ -106,6 +114,14 @@ static void hideStrip(UIView *strip) {
         if (SGRArtistPageOf(v)) hideStrip(v);
         return;
     }
+}
+%end
+
+%hook _TtC12Element_List18CollectionViewCell
+- (void)layoutSubviews {
+    %orig;
+    UIView *cell = (UIView *)self;
+    if (isArtistPageCell(cell)) SGRClearCellPaint(cell);
 }
 %end
 
