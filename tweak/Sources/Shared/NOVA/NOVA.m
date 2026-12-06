@@ -725,28 +725,6 @@ static void SGNOVAPresentChatWithDraft(NSString *draft) {
 }
 static void SGNOVAPresentChat(void) { SGNOVAPresentChatWithDraft(nil); }
 
-static void SGNOVAAPIRequest(NSString *method, NSURL *url, NSString *authorization, NSData *body, NSString *contentType,
-                             void (^completion)(NSData *, NSHTTPURLResponse *, NSError *)) {
-    if (!url || !authorization.length) {
-        if (completion) completion(nil, nil, [NSError errorWithDomain:@"NOVA.Spotify" code:-1 userInfo:@{NSLocalizedDescriptionKey:@"Spotify session authorization is not available yet"}]);
-        return;
-    }
-    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
-    request.HTTPMethod = method;
-    [request setValue:authorization forHTTPHeaderField:@"Authorization"];
-    [request setValue:@"application/json" forHTTPHeaderField:@"Accept"];
-    if (contentType) [request setValue:contentType forHTTPHeaderField:@"Content-Type"];
-    request.HTTPBody = body;
-    NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-        NSHTTPURLResponse *httpResponse = [response isKindOfClass:NSHTTPURLResponse.class] ? (NSHTTPURLResponse *)response : nil;
-        if (!completion) return;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            completion(data, httpResponse, error);
-        });
-    }];
-    [task resume];
-}
-
 static NSString *SGNOVAAPIError(NSData *data, NSHTTPURLResponse *response, NSError *error) {
     if (error) return error.localizedDescription ?: @"Network request failed";
     id json = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
@@ -764,65 +742,6 @@ static NSString *SGNOVAAPIError(NSData *data, NSHTTPURLResponse *response, NSErr
     if (response.statusCode == 429) return @"Spotify rate-limited the playlist request. Wait a moment and try again.";
     return message.length ? message : [NSString stringWithFormat:@"Spotify returned HTTP %ld", (long)response.statusCode];
 }
-
-static UIImage *SGNOVACoverImage(NSString *title) {
-    if (!NSThread.isMainThread) {
-        __block UIImage *image = nil;
-        dispatch_sync(dispatch_get_main_queue(), ^{ image = SGNOVACoverImage(title); });
-        return image;
-    }
-    CGSize size = CGSizeMake(640, 640);
-    UIGraphicsBeginImageContextWithOptions(size, YES, 1);
-    CGContextRef context = UIGraphicsGetCurrentContext();
-    if (!context) {
-        UIGraphicsEndImageContext();
-        return nil;
-    }
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    NSArray *colors = @[(id)[UIColor colorWithRed:0.37 green:0.17 blue:0.78 alpha:1].CGColor,
-                        (id)[UIColor colorWithRed:0.07 green:0.05 blue:0.19 alpha:1].CGColor];
-    CGGradientRef gradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, NULL);
-    CGContextDrawLinearGradient(context, gradient, CGPointMake(0, 0), CGPointMake(640, 640), 0);
-    CGGradientRelease(gradient);
-    CGColorSpaceRelease(space);
-    [[UIColor colorWithWhite:1 alpha:0.10] setStroke];
-    UIBezierPath *rings = [UIBezierPath bezierPath];
-    for (NSInteger i = 0; i < 7; i++) [rings appendPath:[UIBezierPath bezierPathWithOvalInRect:CGRectMake(320 - 90 - i * 28, 100 - i * 28, 180 + i * 56, 180 + i * 56)]];
-    rings.lineWidth = 2;
-    [rings stroke];
-    NSDictionary *eyebrow = @{NSFontAttributeName:[UIFont systemFontOfSize:22 weight:UIFontWeightBold], NSForegroundColorAttributeName:[UIColor colorWithWhite:1 alpha:0.78], NSKernAttributeName:@5};
-    [@"TAURUS  /  NOVA" drawInRect:CGRectMake(48, 430, 540, 38) withAttributes:eyebrow];
-    NSString *displayTitle = [title isKindOfClass:NSString.class] ? title : @"NOVA Mix";
-    NSString *safeTitle = displayTitle.length > 28 ? [[displayTitle substringToIndex:27] stringByAppendingString:@"…"] : displayTitle;
-    NSDictionary *headline = @{NSFontAttributeName:[UIFont systemFontOfSize:48 weight:UIFontWeightBlack], NSForegroundColorAttributeName:UIColor.whiteColor};
-    [safeTitle drawInRect:CGRectMake(48, 475, 540, 120) withAttributes:headline];
-    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
-    UIGraphicsEndImageContext();
-    return image;
-}
-
-static void SGNOVAUploadCover(NSString *playlistID, NSString *authorization, NSString *title, void (^done)(BOOL)) {
-    if (!playlistID.length || !authorization.length) { if (done) done(NO); return; }
-    UIImage *image = SGNOVACoverImage(title);
-    if (!image) { if (done) done(NO); return; }
-    NSData *jpeg = UIImageJPEGRepresentation(image, 0.78);
-    if (!jpeg.length || jpeg.length > 256 * 1024) { if (done) done(NO); return; }
-    NSString *encoded = [jpeg base64EncodedStringWithOptions:0];
-    NSData *body = [encoded dataUsingEncoding:NSUTF8StringEncoding];
-    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://api.spotify.com/v1/playlists/%@/images", playlistID]];
-    SGNOVAAPIRequest(@"PUT", url, authorization, body, @"image/jpeg", ^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
-        if (done) done(!error && response.statusCode >= 200 && response.statusCode < 300);
-    });
-}
-
-static void SGNOVAFinishPlaylist(NSString *playlistID, NSString *playlistURL, NSString *authorization, NSString *title, void (^completion)(NSString *, NSString *)) {
-    if (!playlistID.length) { completion(nil, @"Spotify created no playlist ID"); return; }
-    completion(playlistURL, nil);
-    SGNOVAUploadCover(playlistID, authorization, title, ^(BOOL uploaded) {
-        NSLog(@"[NOVA] Playlist cover upload %@", uploaded ? @"succeeded" : @"not available for this Spotify session");
-    });
-}
-
 
 static void SGNOVAProtoAppendVarint(NSMutableData *data, uint64_t value) {
     while (value >= 0x80) {
@@ -1096,18 +1015,6 @@ static void SGNOVACreateSpotifyPlaylist(NSString *title, NSString *description, 
         SGNOVAInternalAddTrackBatches(playlistID, uris, 0, revision, headers, completion);
       });
 }
-static void SGNOVASearchPlaylistTrack(NSArray<NSDictionary<NSString *, NSString *> *> *tracks, NSUInteger index,
-                                      NSMutableArray<NSString *> *uris, NSString *authorization,
-                                      void (^completion)(NSArray<NSString *> *, NSString *)) {
-    SGSpclientHeaders(^(NSDictionary<NSString *, NSString *> *headers) {
-        if (!headers[@"client-token"].length) {
-            completion(nil, @"Spotify's client session is missing its client token. Reopen Spotify and try again.");
-            return;
-        }
-        SGNOVAInternalSearchPlaylistTrack(tracks, index, uris, headers, completion);
-    });
-}
-
 static NSArray<NSDictionary<NSString *, NSString *> *> *SGNOVATracksFromText(NSString *text) {
     NSMutableArray *tracks = [NSMutableArray array];
     NSArray *lines = [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet];
