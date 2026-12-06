@@ -694,7 +694,7 @@ void SGRPlayerVisualiserUpdate(void) {
     // The album cover is a separate Spotify view above the background field.
     // Hide it independently while Live Visuals is active; PlayerArtwork.x keeps
     // newly laid-out cover cells hidden until the mode is turned off.
-    SGRPlayerSetCoverHidden(liveVisuals);
+    SGRPlayerSetLiveVisualsCoverHidden(liveVisuals);
     if (field) field.artworkSuppressed = liveVisuals;
     if (!wanted) {
         SGRVisualiserView *old = sg_view;
