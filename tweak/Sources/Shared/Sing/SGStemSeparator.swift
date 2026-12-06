@@ -67,7 +67,7 @@ actor SGStemSeparator {
               (output.dataType == .float32 || output.dataType == .float16) else { throw SGStemError.invalidModel }
         // The Vitrine Core ML export declares float16 but accepts this float32 input tensor.
         let tensor = try MLMultiArray(shape: shape, dataType: .float32)
-        guard tensor.strides.map(\\.intValue) == Self.strides else { throw SGStemError.invalidInput }
+        guard tensor.strides.map(\.intValue) == Self.strides else { throw SGStemError.invalidInput }
         self.tensor = tensor
         self.provider = try MLDictionaryFeatureProvider(dictionary: ["spectrum": tensor])
         self.neural = loadedNeural
@@ -91,7 +91,7 @@ actor SGStemSeparator {
     }
 
     func vocals(for pcm: [Float]) async throws -> [Float] {
-        guard pcm.count == windowFrames * 2, pcm.allSatisfy(\\.isFinite) else { throw SGStemError.invalidInput }
+        guard pcm.count == windowFrames * 2, pcm.allSatisfy(\.isFinite) else { throw SGStemError.invalidInput }
         await acquire()
         defer { release() }
         try Task.checkCancellation()
@@ -155,9 +155,9 @@ actor SGStemSeparator {
         }
         try Task.checkCancellation()
         guard let output = result.featureValue(for: "vocals_spectrum")?.multiArrayValue,
-              output.shape.map(\\.intValue) == SGStemShape.spectrum,
+              output.shape.map(\.intValue) == SGStemShape.spectrum,
               output.dataType == .float32 || output.dataType == .float16 else { throw SGStemError.invalidOutput }
-        let strides = output.strides.map(\\.intValue)
+        let strides = output.strides.map(\.intValue)
         var spectrum = [Float](repeating: 0, count: SGStemShape.spectrumCount)
         for row in 0..<SGStemShape.spectrum[1] {
             for frame in 0..<SGStemShape.spectrum[2] {
