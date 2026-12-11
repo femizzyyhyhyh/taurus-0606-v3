@@ -4,6 +4,7 @@
 #import "Headers/SPTPlayer.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "LiveActivity.h"
+#import "Shared/AirPlay/AirPlay.h"
 
 API_AVAILABLE(ios(17.0))
 @interface SGLiveActivityBridge : NSObject
@@ -140,11 +141,18 @@ static void tick(void) API_AVAILABLE(ios(17.0)) {
     checkSleepTimer(player, state, trackID);
 
     NSInteger view = SGInt(SGKeyLiveActivityView, SGLiveActivityLyrics);
+    if (view == SGLiveActivityLyrics &&
+        ((SGAirPlayOutputActive() && !SGFlag(SGKeyAirPlayLyricsEnabled, YES)) ||
+         (SGCarPlayOutputActive() && !SGFlag(SGKeyCarPlayLyricsEnabled, YES)))) {
+        view = SGLiveActivityQueue;
+    }
     BOOL paused = state.isPaused;
     NSTimeInterval every = paused ? kPausedTick : kTick;
     if (sg_timer && sg_tickEvery != every) startTimer(every);
+    // Keep lyric state populated even when the Live Activity itself is showing the queue or controls;
+    // the companion home-screen widget reads the same published state.
     NSString *line = @"", *next = @"";
-    if (view == SGLiveActivityLyrics) line = lyricsLine(trackID, &next);
+    line = lyricsLine(trackID, &next);
 
     NSMutableArray<NSString *> *titles = [NSMutableArray array], *artists = [NSMutableArray array], *uris = [NSMutableArray array];
     if (view != SGLiveActivityLyrics) {
@@ -158,7 +166,9 @@ static void tick(void) API_AVAILABLE(ios(17.0)) {
     }
 
     BOOL panel = view == SGLiveActivityPanel;
-    NSString *title = panel ? track.trackTitle : @"", *artist = panel ? track.artistName ?: @"" : @"";
+    // The home-screen lyrics widget also reads these fields when the Live Activity shows lyrics or queue.
+    NSString *title = track.trackTitle ?: @"";
+    NSString *artist = track.artistName ?: @"";
     BOOL shuffle = panel && state.options.shufflingContext;
     NSInteger repeatMode = panel ? repeatModeOf(state.options) : 0;
     NSInteger tab = panel ? sg_tab : 0;

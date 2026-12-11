@@ -29,11 +29,13 @@
 #import <unistd.h>
 #import <zlib.h>
 #import <CommonCrypto/CommonDigest.h>
+#import <AudioToolbox/AudioToolbox.h>
 
 #import "Core/SGCore.h"
 #import "SGLosslessStore.h"
 #import "SLSoulseek.h"
 #import "SLSoulseekAccountPage.h"
+#import "Shared/Lossless/SGLossless.h"
 
 static const NSInteger kMaxCandidates = 6;                  // best files first, tried in turn
 static const NSTimeInterval kSearchSeconds = 14;            // results keep arriving this long
@@ -217,13 +219,27 @@ static NSInteger slScore(SLResult *file, NSSet *wantedArtists, NSString *wantedT
 
 // Rank what peers offered, best first. A peer is tried once (its best file), then the next peer: a user who
 // is offline or has no slot would fail the same way on every one of his files.
+static BOOL slFormatAllowed(SLResult *file) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    id flacSetting = [defaults objectForKey:@"spotifyglass.lossless.preferFLAC"];
+    id m4aSetting = [defaults objectForKey:@"spotifyglass.lossless.preferALAC"];
+    BOOL allowFLAC = flacSetting ? [flacSetting boolValue] : YES;
+    BOOL allowM4A = m4aSetting ? [m4aSetting boolValue] : YES;
+    NSInteger minimumDepth = [defaults integerForKey:@"spotifyglass.lossless.minBitDepth"];
+    if (minimumDepth != 24) minimumDepth = 16;
+    if ([file.format isEqualToString:@"flac"] && !allowFLAC) return NO;
+    if ([file.format isEqualToString:@"m4a"] && !allowM4A) return NO;
+    if (file.bitDepth < minimumDepth) return NO;
+    return YES;
+}
+
 static NSArray<SLResult *> *slCandidates(NSArray<SLResult *> *offered, NSString *title, NSSet *artists, NSSet *variants, double duration) {
     NSString *wantedTitle = slNormalizeTitle(title);
     NSMutableArray<SLResult *> *scored = [NSMutableArray array];
     for (SLResult *result in offered) {
         NSString *haystack = [NSString stringWithFormat:@"%@ %@", result.path, result.title];
         NSInteger score = slScore(result, artists, wantedTitle, variants, duration, haystack);
-        if (score == NSIntegerMin) continue;
+        if (score == NSIntegerMin || !slFormatAllowed(result)) continue;
         if (result.slotFree) score += 12;                       // starts at once
         score -= MIN(result.queueLength, 400) / 20;             // a long queue is a long wait
         if (result.speed > 1000000) score += 4;                 // 1 MB/s and up
@@ -363,6 +379,18 @@ static NSData *slInflate(NSData *packed) {
     }
     inflateEnd(&stream);
     return out;
+}
+
+static BOOL slIsPlayableLosslessFile(NSString *path) {
+    ExtAudioFileRef file = NULL;
+    if (ExtAudioFileOpenURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], &file) != noErr || !file) return NO;
+    AudioStreamBasicDescription format = {0};
+    UInt32 size = sizeof(format);
+    OSStatus status = ExtAudioFileGetProperty(file, kExtAudioFileProperty_FileDataFormat, &size, &format);
+    ExtAudioFileDispose(file);
+    return status == noErr
+        && (format.mFormatID == kAudioFormatFLAC || format.mFormatID == kAudioFormatAppleLossless)
+        && format.mChannelsPerFrame == 2;
 }
 
 #pragma mark - sockets
@@ -1104,9 +1132,13 @@ static NSTimeInterval slNow(void) {
                                 candidate.username];
             [self report:SLProgressQueued fraction:0 source:source];
             NSString *error = [session download:candidate to:destination source:source];
-            if (!error) {
+            if (!error && slIsPlayableLosslessFile(destination)) {
                 self.result = [NSURL fileURLWithPath:destination];
                 break;
+            }
+            if (!error) {
+                [[NSFileManager defaultManager] removeItemAtPath:destination error:NULL];
+                error = @"The peer file is not decodable stereo FLAC or ALAC.";
             }
             SGLog(@"lossless: %@ at %@ failed (%@), trying the next peer", candidate.path, candidate.username, error);
             lastReason = error;
@@ -1139,7 +1171,10 @@ NSOperation *SLDownloadLossless(NSString *title, NSString *artist, double durati
         NSURL *result = finishedOperation.result;
         NSString *failure = finishedOperation.failure;
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (result) [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"spotifyglass.lossless"];
+            if (result) {
+                [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"spotifyglass.lossless"];
+                SGLosslessEnable();
+            }
             if (completion) completion(result, failure);
         });
     };
@@ -1168,6 +1203,7 @@ void SLSearchSoulseek(NSString *query, void (^completion)(NSArray<NSDictionary *
         NSMutableArray<NSDictionary *> *results = [NSMutableArray array];
         for (SLResult *result in found) {
             if (![result.format isEqualToString:@"flac"] && ![result.format isEqualToString:@"m4a"] && ![result.format isEqualToString:@"alac"]) continue;
+            if (!slFormatAllowed(result)) continue;
             NSString *source = result.path.lastPathComponent ?: result.title ?: query;
             NSDictionary *entry = @{ @"title": result.title.length ? result.title : source,
                                      @"artist": result.artist ?: @"",

@@ -29,9 +29,15 @@ private actor SGStemModels {
         if loading == nil {
             loadEpoch &+= 1
             loading = Task {
+                let started = ContinuousClock.now
                 let separator = try await SGStemSeparator(modelURL: URL(fileURLWithPath: path))
-                try await separator.warmUp()
                 try Task.checkCancellation()
+                let elapsed = started.duration(to: ContinuousClock.now).components
+                let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+                NSLog("[spotifyglass] Sing model loaded in %.2f s", seconds)
+                // Do not run a full dummy 2-second inference before processing the song.
+                // The first real window initializes prediction while the retained original-audio
+                // buffer keeps playback continuous.
                 return separator
             }
         }

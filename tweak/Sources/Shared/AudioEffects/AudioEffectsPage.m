@@ -6,10 +6,10 @@
 #import "SGDSPCurveView.h"
 
 typedef NS_ENUM(NSInteger, SGDSPRowKind) {
-    SGDSPRowSlider,   // a number, stored as the slider moves
-    SGDSPRowChoice,   // one of a list of names, stored as its index
-    SGDSPRowPage,     // a page of its own, its value beside the chevron
-    SGDSPRowCurve,    // the equalizer's or the compressor's gains
+    SGDSPRowSlider, // a number, stored as the slider moves
+    SGDSPRowChoice, // one of a list of names, stored as its index
+    SGDSPRowPage,   // a page of its own, its value beside the chevron
+    SGDSPRowCurve,  // the equalizer's or the compressor's gains
 };
 
 @interface SGDSPRow : NSObject
@@ -17,8 +17,8 @@ typedef NS_ENUM(NSInteger, SGDSPRowKind) {
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, copy) NSString *key;
 @property (nonatomic, copy) NSString *unit;
-@property (nonatomic, copy) NSArray<NSString *> *names;   // a choice's, or what a slider's steps read as
-@property (nonatomic) double scale;                        // what a slider's stored number is shown times
+@property (nonatomic, copy) NSArray<NSString *> *names; // a choice's, or what a slider's steps read as
+@property (nonatomic) double scale; // what a slider's stored number is shown times
 @property (nonatomic, copy) NSString *(^value)(void);
 @property (nonatomic, copy) UIViewController *(^page)(void);
 @end
@@ -28,15 +28,112 @@ typedef NS_ENUM(NSInteger, SGDSPRowKind) {
 
 // An effect's card: the switch at its head and the rows it opens out into while the switch is on.
 @interface SGDSPEffect : NSObject
-@property (nonatomic, copy) NSString *key;   // the switch; nil for output control, which is always on
+@property (nonatomic, copy) NSString *key; // the switch; nil for output control, which is always on
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, copy) NSString *subtitle;
 @property (nonatomic, copy) NSString *symbol;
+@property (nonatomic, strong) UIColor *tintColor;
 @property (nonatomic, copy) NSArray<SGDSPRow *> *rows;
 @end
 
 @implementation SGDSPEffect
 @end
+
+#pragma mark - cool colors
+
+static UIColor *sg_rgba(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
+    return [UIColor colorWithRed:r / 255.0 green:g / 255.0 blue:b / 255.0 alpha:a];
+}
+
+static UIColor *sg_masterTint(void) {
+    return sg_rgba(0, 212, 170, 1); // electric mint/cyan
+}
+
+static UIColor *sg_outputTint(void) {
+    return sg_rgba(56, 152, 255, 1); // crisp sky blue
+}
+
+static UIColor *sg_companderTint(void) {
+    return sg_rgba(124, 92, 255, 1); // electric violet
+}
+
+static UIColor *sg_bassTint(void) {
+    return sg_rgba(244, 54, 132, 1); // neon pink/magenta
+}
+
+static UIColor *sg_eqTint(void) {
+    return sg_rgba(34, 197, 94, 1); // vibrant green
+}
+
+static UIColor *sg_graphicEqTint(void) {
+    return sg_rgba(245, 158, 11, 1); // warm gold
+}
+
+static UIColor *sg_convolverTint(void) {
+    return sg_rgba(37, 117, 252, 1); // deep cobalt
+}
+
+static UIColor *sg_ddcTint(void) {
+    return sg_rgba(20, 184, 166, 1); // teal
+}
+
+static UIColor *sg_liveprogTint(void) {
+    return sg_rgba(168, 85, 247, 1); // neon purple
+}
+
+static UIColor *sg_reverbTint(void) {
+    return sg_rgba(79, 114, 248, 1); // royal blue
+}
+
+static UIColor *sg_stereoWideTint(void) {
+    return sg_rgba(6, 182, 212, 1); // bright cyan
+}
+
+static UIColor *sg_eightDTint(void) {
+    return sg_rgba(236, 72, 153, 1); // hot pink
+}
+
+static UIColor *sg_crossfeedTint(void) {
+    return sg_rgba(99, 102, 241, 1); // indigo
+}
+
+static UIColor *sg_tubeTint(void) {
+    return sg_rgba(249, 115, 22, 1); // warm tube orange
+}
+
+static UIImage *sg_coloredTileImage(NSString *symbol, UIColor *tint) {
+    UIImage *base = SGTileImage(symbol);
+    if (!tint) return base;
+    CGSize size = base.size;
+    if (size.width <= 0 || size.height <= 0) return base;
+
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.scale = base.scale > 0 ? base.scale : UIScreen.mainScreen.scale;
+    format.opaque = NO;
+
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        CGRect rect = CGRectMake(0, 0, size.width, size.height);
+        UIBezierPath *bg = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:MIN(size.width, size.height) * 0.24];
+        [tint setFill];
+        [bg fill];
+
+        UIImage *templateImg = [base imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+        CGSize glyphSize = templateImg.size;
+        if (glyphSize.width > 0 && glyphSize.height > 0) {
+            CGFloat maxGlyphW = size.width * 0.58;
+            CGFloat maxGlyphH = size.height * 0.58;
+            CGFloat scale = MIN(maxGlyphW / glyphSize.width, maxGlyphH / glyphSize.height);
+            CGFloat drawW = glyphSize.width * scale;
+            CGFloat drawH = glyphSize.height * scale;
+            CGRect glyphRect = CGRectMake((size.width - drawW) * 0.5, (size.height - drawH) * 0.5, drawW, drawH);
+            [[UIColor whiteColor] setFill];
+            [templateImg drawInRect:glyphRect blendMode:kCGBlendModeNormal alpha:1.0];
+        } else {
+            [base drawInRect:rect];
+        }
+    }];
+}
 
 #pragma mark - the effects
 
@@ -72,12 +169,13 @@ static SGDSPRow *fileRow(NSString *title, SGDSPFileKind kind) {
     return pageRow(title, ^NSString *{ return SGDSPChosenFile(kind); }, ^UIViewController *{ return SGDSPLibraryPage(kind); });
 }
 
-static SGDSPEffect *effect(NSString *key, NSString *title, NSString *subtitle, NSString *symbol, NSArray<SGDSPRow *> *rows) {
+static SGDSPEffect *effect(NSString *key, NSString *title, NSString *subtitle, NSString *symbol, UIColor *tintColor, NSArray<SGDSPRow *> *rows) {
     SGDSPEffect *e = [SGDSPEffect new];
     e.key = key;
     e.title = title;
     e.subtitle = subtitle;
     e.symbol = symbol;
+    e.tintColor = tintColor;
     e.rows = rows;
     return e;
 }
@@ -105,45 +203,56 @@ static NSArray<SGDSPEffect *> *effects(void) {
     // Stored as 0 to 100 around 50, shown as the side's level, 100% leaving it as it is.
     SGDSPRow *width = slider(@"Width", SGKeyDSPStereoWideLevel, @"%");
     width.scale = 2;
+
+    SGDSPRow *eightDSpeed = slider(@"Rotation speed", SGKeyDSP8DSpeed, @" Hz");
+    SGDSPRow *eightDDepth = slider(@"Spatial depth", SGKeyDSP8DDepth, @"%");
+    eightDDepth.scale = 100;
+
     return @[
-        effect(nil, @"Output control", @"Gain and limiter, always on", @"speaker.wave.2", @[
+        effect(nil, @"Output control", @"Gain and limiter, always on", @"speaker.wave.2", sg_outputTint(), @[
             slider(@"Post gain", SGKeyDSPPostGain, @" dB"),
             slider(@"Limiter threshold", SGKeyDSPLimiterThreshold, @" dB"),
             slider(@"Limiter release", SGKeyDSPLimiterRelease, @" ms"),
         ]),
-        effect(SGKeyDSPCompander, @"Multiband compander", @"Evens out or livens up the dynamics", @"rectangle.compress.vertical", @[
+        effect(SGKeyDSPCompander, @"Multiband compander", @"Evens out or livens up the dynamics", @"rectangle.compress.vertical", sg_companderTint(), @[
             row(SGDSPRowCurve, nil, SGKeyDSPCompanderGains),
             slider(@"Release", SGKeyDSPCompanderTime, @" s"),
         ]),
-        effect(SGKeyDSPBass, @"Bass boost", @"Lifts the low end", @"hifispeaker", @[
+        effect(SGKeyDSPBass, @"Bass boost", @"Lifts the low end", @"hifispeaker", sg_bassTint(), @[
             slider(@"Maximum gain", SGKeyDSPBassGain, @" dB"),
         ]),
-        effect(SGKeyDSPEqualizer, @"Equalizer", @"15 bands, with presets", @"slider.vertical.3", @[
+        effect(SGKeyDSPEqualizer, @"Equalizer", @"15 bands, with presets", @"slider.vertical.3", sg_eqTint(), @[
             row(SGDSPRowCurve, nil, SGKeyDSPEqualizerGains),
         ]),
-        effect(SGKeyDSPGraphicEq, @"Graphic EQ", @"Any curve, like AutoEq's corrections", @"chart.xyaxis.line", @[
+        effect(SGKeyDSPGraphicEq, @"Graphic EQ", @"Any curve, like AutoEq's corrections", @"chart.xyaxis.line", sg_graphicEqTint(), @[
             pageRow(@"Response", ^NSString *{ return graphicEqSummary(); }, ^UIViewController *{ return SGDSPGraphicEqPage(); }),
         ]),
-        effect(SGKeyDSPConvolver, @"Convolver", @"Recorded rooms and speakers", @"waveform.path", @[
+        effect(SGKeyDSPConvolver, @"Convolver", @"Recorded rooms and speakers", @"waveform.path", sg_convolverTint(), @[
             fileRow(@"Impulse response", SGDSPFileImpulseResponse),
             choice(@"Optimization", SGKeyDSPConvolverMode, SGDSPConvolverModeNames()),
         ]),
-        effect(SGKeyDSPDDC, @"ViPER DDC", @"Headphone correction files", @"headphones", @[
+        effect(SGKeyDSPDDC, @"ViPER DDC", @"Headphone correction files", @"headphones", sg_ddcTint(), @[
             fileRow(@"DDC file", SGDSPFileDDC),
         ]),
-        effect(SGKeyDSPLiveprog, @"Liveprog", @"Effects written as EEL scripts", @"chevron.left.forwardslash.chevron.right", @[
+        effect(SGKeyDSPLiveprog, @"Liveprog", @"Effects written as EEL scripts", @"chevron.left.forwardslash.chevron.right", sg_liveprogTint(), @[
             fileRow(@"Script", SGDSPFileLiveprog),
         ]),
-        effect(SGKeyDSPReverb, @"Reverb", @"A room around the music", @"building.columns", @[
+        effect(SGKeyDSPReverb, @"Reverb", @"A room around the music", @"building.columns", sg_reverbTint(), @[
             choice(@"Room", SGKeyDSPReverbPreset, SGDSPReverbPresetNames()),
+            slider(@"Wet amount", SGKeyDSPReverbAmount, @"%"),
         ]),
-        effect(SGKeyDSPStereoWide, @"Stereo widening", @"A wider or narrower stereo image", @"arrow.left.and.right", @[
+        effect(SGKeyDSPStereoWide, @"Stereo widening", @"A wider or narrower stereo image", @"arrow.left.and.right", sg_stereoWideTint(), @[
             width,
         ]),
-        effect(SGKeyDSPCrossfeed, @"Crossfeed", @"Softer stereo on headphones", @"ear", @[
+        effect(SGKeyDSP8D, @"8D audio", @"Moving spatial stereo around your head", @"arrow.triangle.2.circlepath", sg_eightDTint(), @[
+            eightDSpeed,
+            eightDDepth,
+            choice(@"Motion pattern", SGKeyDSP8DPattern, @[@"Circular orbit", @"Pendulum sweep", @"Wide stage"]),
+        ]),
+        effect(SGKeyDSPCrossfeed, @"Crossfeed", @"Softer stereo on headphones", @"ear", sg_crossfeedTint(), @[
             choice(@"Preset", SGKeyDSPCrossfeedMode, SGDSPCrossfeedModeNames()),
         ]),
-        effect(SGKeyDSPTube, @"Analog modelling", @"Tube amplifier warmth", @"flame", @[
+        effect(SGKeyDSPTube, @"Analog modelling", @"Tube amplifier warmth", @"flame", sg_tubeTint(), @[
             slider(@"Drive", SGKeyDSPTubeDrive, @" dB"),
         ]),
     ];
@@ -226,7 +335,7 @@ static UIFont *tabular(UIFont *font) {
     UILabel *_title, *_value;
     SGDSPSlider *_slider;
     double _shown;
-    BOOL _detents;   // few enough steps that the thumb jumps between them as it is dragged
+    BOOL _detents; // few enough steps that the thumb jumps between them as it is dragged
 }
 
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)identifier {
@@ -397,8 +506,8 @@ static UIView *valueAndChevron(NSString *text) {
 
 @implementation SGDSPPage {
     NSArray<SGDSPEffect *> *_effects;
-    NSMutableSet<NSString *> *_open;                          // the effects showing their rows
-    NSMutableDictionary<NSString *, NSString *> *_errors;     // the errors showing, by switch key
+    NSMutableSet<NSString *> *_open; // the effects showing their rows
+    NSMutableDictionary<NSString *, NSString *> *_errors; // the errors showing, by switch key
     UIView *_intro;
     UIView *_credits;
     UITextView *_creditsText;
@@ -512,6 +621,7 @@ static UIView *valueAndChevron(NSString *text) {
 }
 
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
+    if (section == 0) return 2;
     SGDSPEffect *e = [self effectIn:section];
     return e ? [self rowCountOf:e] : 1;
 }
@@ -557,10 +667,10 @@ static UIView *valueAndChevron(NSString *text) {
     return toggle;
 }
 
-- (void)fillHead:(UITableViewCell *)cell title:(NSString *)title subtitle:(NSString *)subtitle symbol:(NSString *)symbol {
+- (void)fillHead:(UITableViewCell *)cell title:(NSString *)title subtitle:(NSString *)subtitle symbol:(NSString *)symbol tintColor:(UIColor *)tintColor {
     SGFillCell(cell, title, subtitle, nil, nil);
     UIListContentConfiguration *content = (UIListContentConfiguration *)cell.contentConfiguration;
-    content.image = SGTileImage(symbol);
+    content.image = sg_coloredTileImage(symbol, tintColor);
     content.imageToTextPadding = 14;
     content.secondaryTextProperties.numberOfLines = 1;
     cell.contentConfiguration = content;
@@ -569,8 +679,15 @@ static UIView *valueAndChevron(NSString *text) {
 
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
     if (path.section == 0) {
+        if (path.row == 1) {
+            UITableViewCell *cell = SGDequeueCell(table, @"presets");
+            [self fillHead:cell title:@"Audio presets" subtitle:@"Browse, apply and save sound profiles" symbol:@"slider.horizontal.3" tintColor:sg_masterTint()];
+            cell.accessoryView = SGSymbolView(@"chevron.right", 13, UIImageSymbolWeightSemibold, 16);
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            return cell;
+        }
         UITableViewCell *cell = SGDequeueCell(table, @"master");
-        [self fillHead:cell title:@"Effects" subtitle:SGDSPStatus() symbol:@"waveform"];
+        [self fillHead:cell title:@"Effects" subtitle:SGDSPStatus() symbol:@"waveform" tintColor:sg_masterTint()];
         cell.accessoryView = [self switchOn:SGDSPSwitch(SGKeyDSP) action:@selector(masterToggled:) tag:0];
         return cell;
     }
@@ -587,7 +704,7 @@ static UIView *valueAndChevron(NSString *text) {
     }
     if (path.row == 0) {
         UITableViewCell *cell = SGDequeueCell(table, @"effect");
-        [self fillHead:cell title:e.title subtitle:e.subtitle symbol:e.symbol];
+        [self fillHead:cell title:e.title subtitle:e.subtitle symbol:e.symbol tintColor:e.tintColor];
         if (e.key) cell.accessoryView = [self switchOn:SGDSPSwitch(e.key) action:@selector(effectToggled:) tag:path.section];
         return cell;
     }
@@ -650,6 +767,10 @@ static UIView *valueAndChevron(NSString *text) {
 
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
     [table deselectRowAtIndexPath:path animated:YES];
+    if (path.section == 0 && path.row == 1) {
+        [self.navigationController pushViewController:SGDSPPresetsPage() animated:YES];
+        return;
+    }
     if (path.section == (NSInteger)_effects.count + 1) {
         [self confirmReset];
         return;
@@ -661,6 +782,7 @@ static UIView *valueAndChevron(NSString *text) {
 }
 
 - (BOOL)tableView:(UITableView *)table shouldHighlightRowAtIndexPath:(NSIndexPath *)path {
+    if (path.section == 0) return path.row == 1;
     if (path.section == (NSInteger)_effects.count + 1) return YES;
     SGDSPRow *row = [self rowAt:path];
     return row && (row.kind == SGDSPRowChoice || row.kind == SGDSPRowPage);
@@ -728,8 +850,8 @@ static UIView *valueAndChevron(NSString *text) {
 
 - (void)confirmReset {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Reset all effects?"
-        message:@"Every effect goes off, and every value, curve and file choice back to its default. The Effects switch and your imported files stay."
-        preferredStyle:UIAlertControllerStyleAlert];
+                                                                  message:@"Every effect goes off, and every value, curve and file choice back to its default. The Effects switch and your imported files stay."
+                                                           preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"Reset" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
         SGDSPResetAll();
         [self readState];

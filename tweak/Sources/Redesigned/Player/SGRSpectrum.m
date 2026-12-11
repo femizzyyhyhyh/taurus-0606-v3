@@ -13,6 +13,7 @@ static const double kLowest = 50, kHighest = 14000;
 static FFTSetup sg_setup;
 static float sg_window[kSize];
 static atomic_bool sg_prepared;
+static atomic_bool sg_enabled;
 
 // The render thread's own.
 static float sg_ring[kSize], sg_windowed[kSize], sg_real[kHalf], sg_imag[kHalf], sg_power[kHalf];
@@ -27,6 +28,7 @@ static _Atomic(uint64_t) sg_generation;
 void SGRSpectrumPrepare(void) {
     if (atomic_load(&sg_prepared)) return;
     sg_setup = vDSP_create_fftsetup(kLog2Size, kFFTRadix2);
+    if (!sg_setup) return;
     vDSP_hann_window(sg_window, kSize, vDSP_HANN_DENORM);
     for (int band = 0; band < SGRSpectrumBands; band++) atomic_store(&sg_levels[band], SGRSpectrumFloor);
     atomic_store_explicit(&sg_prepared, true, memory_order_release);
@@ -98,4 +100,66 @@ uint64_t SGRSpectrumRead(float levels[SGRSpectrumBands]) {
         levels[band] = atomic_load_explicit(&sg_levels[band], memory_order_relaxed);
     }
     return generation;
+}
+
+void SGRSpectrumSetEnabled(bool enabled) {
+    atomic_store_explicit(&sg_enabled, enabled, memory_order_release);
+}
+
+void SGRSpectrumFeedAudioBufferList(const AudioBufferList *data, uint32_t frames,
+                                    const AudioStreamBasicDescription *format) {
+    if (!atomic_load_explicit(&sg_enabled, memory_order_acquire) || !data || !frames || !format) return;
+    if (format->mFormatID != kAudioFormatLinearPCM ||
+        !(format->mFormatFlags & kAudioFormatFlagIsFloat) ||
+        format->mBitsPerChannel != 32 || format->mChannelsPerFrame < 1 ||
+        format->mChannelsPerFrame > 2 || format->mSampleRate <= 0) return;
+
+    const bool nonInterleaved = (format->mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0;
+    const UInt32 channels = format->mChannelsPerFrame;
+    const float *left = NULL, *right = NULL;
+    UInt32 available = frames;
+
+    if (nonInterleaved) {
+        if (format->mBytesPerFrame != sizeof(float) || data->mNumberBuffers < channels) return;
+        const AudioBuffer *a = &data->mBuffers[0];
+        if (!a->mData || a->mNumberChannels != 1) return;
+        available = available < a->mDataByteSize / sizeof(float) ? available : a->mDataByteSize / sizeof(float);
+        left = (const float *)a->mData;
+        if (channels == 2) {
+            const AudioBuffer *b = &data->mBuffers[1];
+            if (!b->mData || b->mNumberChannels != 1) return;
+            available = available < b->mDataByteSize / sizeof(float) ? available : b->mDataByteSize / sizeof(float);
+            right = (const float *)b->mData;
+        }
+    } else {
+        if (data->mNumberBuffers != 1 || format->mBytesPerFrame != channels * sizeof(float)) return;
+        const AudioBuffer *a = &data->mBuffers[0];
+        if (!a->mData || a->mNumberChannels != channels) return;
+        available = available < a->mDataByteSize / format->mBytesPerFrame ? available : a->mDataByteSize / format->mBytesPerFrame;
+        left = (const float *)a->mData;
+        if (channels == 2) right = left + 1;
+    }
+
+    if (!available) return;
+    enum { kChunk = 2048 };
+    float mono[kChunk];
+    for (UInt32 offset = 0; offset < available;) {
+        UInt32 count = (available - offset) < kChunk ? (available - offset) : kChunk;
+        if (nonInterleaved) {
+            if (right) {
+                for (UInt32 i = 0; i < count; i++)
+                    mono[i] = 0.5f * (left[offset + i] + right[offset + i]);
+            } else {
+                memcpy(mono, left + offset, count * sizeof(float));
+            }
+        } else if (channels == 2) {
+            const float *samples = left + offset * 2;
+            for (UInt32 i = 0; i < count; i++)
+                mono[i] = 0.5f * (samples[i * 2] + samples[i * 2 + 1]);
+        } else {
+            memcpy(mono, left + offset, count * sizeof(float));
+        }
+        SGRSpectrumFeed(mono, count, format->mSampleRate);
+        offset += count;
+    }
 }

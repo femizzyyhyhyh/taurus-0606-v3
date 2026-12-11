@@ -24,6 +24,8 @@ NSArray<NSString *> *SGRPlayerBackgroundNames(void);
 #define SGRKeyPlayerCanvasBlurOpacity @"spotifyglass.redesign.player.canvasBlurOpacity"
 #define SGRKeyPlayerLyricsBlurOpacity @"spotifyglass.redesign.player.lyricsBlurOpacity"
 #define SGRKeyPlayerVisualiserBlurOpacity @"spotifyglass.redesign.player.visualiserBlurOpacity"
+#define SGRKeyPlayerLiveVisuals @"spotifyglass.redesign.player.liveVisuals"
+#define SGNotificationLiveVisualsDidChange @"com.spotifyglass.taurus.liveVisuals.didChange"
 extern NSNotificationName const SGRPlayerBlurOpacityDidChangeNotification;
 void SGRPlayerApplyBackgroundToField(SGRArtworkField *field, SGRPlayerBackgroundKind kind);
 
@@ -43,6 +45,7 @@ UIView *SGRPlayerCoverList(void);
 CGRect SGRPlayerCoverFrameIn(UIView *host);
 CGRect SGRPlayerArtworkAreaIn(UIView *host);
 void SGRPlayerSetCoverHidden(BOOL hidden);
+void SGRPlayerSetLiveVisualsCoverHidden(BOOL hidden);
 CGFloat SGRPlayerCoverScale(void);
 
 #pragma mark - the lyrics in the player (PlayerLyrics.x)

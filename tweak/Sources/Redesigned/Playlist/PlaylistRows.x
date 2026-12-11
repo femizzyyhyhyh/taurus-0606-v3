@@ -1,11 +1,12 @@
 #import "Core/SGCore.h"
+#import "Core/SGUIMode.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Playlist.h"
 
 // Under the text rather than the whole row, as the Music app draws it; the trailing end clears the page margin.
 static const CGFloat kHairline = 0.5, kHairlineGap = 12;
 
-static char kRowKey, kArtKey, kSubtitleKey, kLineKey, kToolbarKey;
+static char kRowKey, kArtKey, kTitleKey, kSubtitleKey, kLineKey, kToolbarKey;
 
 static UIView *identified(UIView *root, NSString *identifier, const void *cacheKey) {
     return SGRFindByIdentifier(root, identifier, cacheKey);
@@ -47,8 +48,9 @@ static void applyRow(UIView *cell) {
     CGFloat leading = SGRSideMargin + 48 + kHairlineGap;
     UIView *art = identified(row, @"Encore.ImageView", &kArtKey);
     if (art) {
-        if (art.layer.cornerRadius != SGRRadiusThumb) {
-            art.layer.cornerRadius = SGRRadiusThumb;
+        CGFloat artworkRadius = SGAppearanceModeStored() == SGAppearanceModeAppleMusic ? 7.0 : SGRRadiusThumb;
+        if (art.layer.cornerRadius != artworkRadius) {
+            art.layer.cornerRadius = artworkRadius;
             art.layer.cornerCurve = kCACornerCurveContinuous;
             art.clipsToBounds = YES;
         }
@@ -56,11 +58,26 @@ static void applyRow(UIView *cell) {
         if (frame.size.width > 0) leading = CGRectGetMaxX(frame) + kHairlineGap;
     }
 
+    UIView *title = identified(row, @"Track.Row.Content.Title", &kTitleKey);
     UIView *subtitle = identified(row, @"Track.Row.Content.Subtitle", &kSubtitleKey);
+    BOOL appleMusic = SGAppearanceModeStored() == SGAppearanceModeAppleMusic;
+    SGForEachView(title, ^(UIView *v) {
+        if (![v isKindOfClass:UILabel.class]) return;
+        UILabel *label = (UILabel *)v;
+        UIFont *font = appleMusic
+            ? [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold]
+            : [UIFont systemFontOfSize:16 weight:UIFontWeightRegular];
+        if (![label.font isEqual:font]) label.font = font;
+        label.textColor = SGRPrimary();
+        label.lineBreakMode = NSLineBreakByTruncatingTail;
+    });
     SGForEachView(subtitle, ^(UIView *v) {
         if (![v isKindOfClass:UILabel.class]) return;
         UILabel *label = (UILabel *)v;
+        UIFont *font = [UIFont systemFontOfSize:appleMusic ? 13 : 14 weight:UIFontWeightRegular];
+        if (![label.font isEqual:font]) label.font = font;
         if (![label.textColor isEqual:SGRSecondary()]) label.textColor = SGRSecondary();
+        label.lineBreakMode = NSLineBreakByTruncatingTail;
     });
 
     applyHairline(row, leading);

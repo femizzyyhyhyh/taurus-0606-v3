@@ -1,4 +1,5 @@
 #import "Core/SGCore.h"
+#import "Core/SGUIMode.h"
 #import "Redesigned/Kit/SGRRepaint.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Kit/SGRBridges.h"
@@ -9,14 +10,25 @@
 #import "Shared/Player/NowPlayingExtras.h"
 #import "Shared/Player/PlayerEvents.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/PlayerTitleColor/PlayerTitleColor.h"
 #import "NowPlayingBar.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
 
-UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *cacheKey);
+@interface NSObject (SGRTrackTitleFallback)
+@property (nonatomic, readonly) NSString *trackTitle;
+@property (nonatomic, readonly) NSString *name;
+@property (nonatomic, readonly) id URI;
+@property (nonatomic, readonly) NSDictionary *metadata;
+@property (nonatomic, readonly) double positionAsOfTimestamp;
+@property (nonatomic, readonly) double position;
+@property (nonatomic, readonly) double duration;
+@property (nonatomic, readonly) BOOL isPaused;
+@end
 
 static const CGFloat kCardRadius = 24;
-static char kGlassKey, kProgressViewKey, kProgressAlphaKey, kNowPlayingBarTitleKey, kNowPlayingBarArtistKey;
+static char kGlassKey, kProgressViewKey, kProgressAlphaKey, kProgressHiddenKey;
+
 static __weak UIVisualEffectView *sg_cardGlass;
 static __weak UIView *sg_cardArtwork;
 static __weak UIView *sg_cardContent;
@@ -24,57 +36,153 @@ static __weak UIView *sg_progressLine;
 static __weak UIView *sg_miniProgressView;
 static __weak UIViewController *sg_container;
 static BOOL sg_docked;
-static CGRect sg_dockRow;   // window coordinates
+static CGRect sg_dockRow;
 static __weak UIView *sg_dockHost;
 static NSTimer *sg_progressTimer;
 
+static id sg_safePlayerState(void) {
+    if (![NSThread isMainThread]) return nil;
+    id state = SGPlayerState();
+    if (!state || state == NSNull.null) return nil;
+    return state;
+}
+
+static id sg_safeTrack(id state) {
+    if (!state || ![state respondsToSelector:@selector(track)]) return nil;
+    id track = [state track];
+    if (!track || track == NSNull.null) return nil;
+    return track;
+}
+
+static NSString *sg_safeTrackURI(id track) {
+    if (!track || ![track respondsToSelector:@selector(URI)]) return nil;
+    id rawURI = [track URI];
+    if (!rawURI || rawURI == NSNull.null) return nil;
+    return SGURIString(rawURI);
+}
+
+static NSDictionary *sg_safeMetadata(id track) {
+    if (!track || ![track respondsToSelector:@selector(metadata)]) return nil;
+    id meta = [track metadata];
+    return [meta isKindOfClass:NSDictionary.class] ? (NSDictionary *)meta : nil;
+}
+
+static double sg_doubleSelector(id obj, SEL sel) {
+    if (!obj || ![obj respondsToSelector:sel]) return 0;
+    NSMethodSignature *sig = [obj methodSignatureForSelector:sel];
+    if (!sig || sig.numberOfArguments != 2) return 0;
+    const char *retType = sig.methodReturnType;
+    if (!retType) return 0;
+    NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+    [inv setSelector:sel];
+    [inv setTarget:obj];
+    [inv invoke];
+    if (strcmp(retType, @encode(double)) == 0) {
+        double val = 0;
+        [inv getReturnValue:&val];
+        return val;
+    }
+    if (strcmp(retType, @encode(float)) == 0) {
+        float val = 0;
+        [inv getReturnValue:&val];
+        return (double)val;
+    }
+    if (strcmp(retType, @encode(NSInteger)) == 0) {
+        NSInteger val = 0;
+        [inv getReturnValue:&val];
+        return (double)val;
+    }
+    if (strcmp(retType, @encode(NSUInteger)) == 0) {
+        NSUInteger val = 0;
+        [inv getReturnValue:&val];
+        return (double)val;
+    }
+    return 0;
+}
+
+static BOOL progressBarEnabled(void) {
+    id raw = [NSUserDefaults.standardUserDefaults objectForKey:SGRKeyNowPlayingProgressEnabled];
+    return raw ? [raw boolValue] : YES;
+}
+
+static void sgr_hideStrayPlayingSongInView(UIView *root) {
+    if (!root) return;
+    SGForEachView(root, ^(UIView *sub) {
+        if (![sub isKindOfClass:UILabel.class]) return;
+        UILabel *label = (UILabel *)sub;
+        if (![label.text isEqualToString:@"Playing Song"]) return;
+        label.text = @"";
+        label.attributedText = nil;
+        label.hidden = YES;
+        label.alpha = 0;
+        label.accessibilityElementsHidden = YES;
+        UIView *container = label.superview;
+        for (NSInteger depth = 0; depth < 2 && container && container != root; depth++) {
+            BOOL isCompactPill = container.bounds.size.height > 0 && container.bounds.size.height <= 48 &&
+                                   container.bounds.size.width > 0 && container.bounds.size.width < root.bounds.size.width * 0.65;
+            if (isCompactPill) {
+                container.hidden = YES;
+                container.alpha = 0;
+                container.userInteractionEnabled = NO;
+                container.accessibilityElementsHidden = YES;
+            }
+            container = container.superview;
+        }
+    });
+}
+
 CGRect SGRNowPlayingCardFrameIn(UIView *host, CGFloat *radius) {
     UIVisualEffectView *glass = sg_cardGlass;
-    if (!glass.superview || !glass.window || !host) return CGRectNull;
+    if (!glass || !glass.superview || !glass.window || !host || !host.window) return CGRectNull;
     if (radius) *radius = MIN(kCardRadius, glass.bounds.size.height / 2);
     return [host convertRect:glass.bounds fromView:glass];
 }
 
 CGRect SGRNowPlayingArtworkFrameIn(UIView *host) {
     UIView *artwork = sg_cardArtwork;
-    if (!artwork.window || !host) return CGRectNull;
+    if (!artwork || !artwork.superview || !artwork.window || !host || !host.window) return CGRectNull;
     return [host convertRect:artwork.bounds fromView:artwork];
 }
 
 static UIView *detectColoredCard(UIView *bar) {
+    if (!bar) return nil;
     __block UIView *best = nil;
     __block CGFloat bestArea = 0;
     SGForEachView(bar, ^(UIView *v) {
         if ([v isKindOfClass:UIVisualEffectView.class] || SGKeepsColor(v) || !SGLooksLikeCard(v, v.layer.backgroundColor)) return;
         CGFloat area = v.bounds.size.width * v.bounds.size.height;
-        if (area > bestArea) { bestArea = area; best = v; }
+        if (area > bestArea) {
+            bestArea = area;
+            best = v;
+        }
     });
     return best;
 }
 
-// Fallback when nothing is painted: the box around artwork, text and the small buttons.
 static CGRect contentBounds(UIView *bar, UIView *target) {
+    if (!bar || !target) return CGRectNull;
     __block CGRect box = CGRectNull;
     SGForEachView(bar, ^(UIView *v) {
         if (v.hidden || v.alpha == 0) return;
         CGFloat width = v.bounds.size.width;
-        BOOL content = ([v isKindOfClass:UIImageView.class] && width >= 20 && width <= 120)
-            || [v isKindOfClass:UILabel.class]
-            || ([v isKindOfClass:UIControl.class] && width <= 100);
+        BOOL content = ([v isKindOfClass:UIImageView.class] && width >= 20 && width <= 120) ||
+                       [v isKindOfClass:UILabel.class] ||
+                       ([v isKindOfClass:UIControl.class] && width <= 100);
         if (content) box = CGRectUnion(box, SGFrameIn(v, target));
     });
     return CGRectIsNull(box) ? box : CGRectInset(box, -10, -8);
 }
 
 static void roundView(UIView *view, CGFloat radius) {
+    if (!view) return;
     view.layer.cornerRadius = radius;
     view.layer.cornerCurve = kCACornerCurveContinuous;
 }
 
 static CGFloat progressThickness(void) {
+    if (!progressBarEnabled()) return 0;
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    return [defaults objectForKey:SGRKeyNowPlayingProgressThickness]
-        ? MIN(5, MAX(0, [defaults doubleForKey:SGRKeyNowPlayingProgressThickness])) : 2;
+    return [defaults objectForKey:SGRKeyNowPlayingProgressThickness] ? MIN(5, MAX(0, [defaults doubleForKey:SGRKeyNowPlayingProgressThickness])) : 2;
 }
 
 @interface SGRMiniProgressView : UIView
@@ -93,10 +201,11 @@ static CGFloat progressThickness(void) {
     self.userInteractionEnabled = NO;
     self.isAccessibilityElement = NO;
     self.clipsToBounds = YES;
+    self.layer.masksToBounds = YES;
     _track = [UIView new];
     _track.backgroundColor = [UIColor colorWithWhite:1 alpha:0.24];
     _fill = [UIView new];
-    _fill.backgroundColor = UIColor.whiteColor;
+    _fill.backgroundColor = SGAppearanceModeStored() == SGAppearanceModeAppleMusic ? [UIColor colorWithRed:0.98 green:0.14 blue:0.24 alpha:1] : UIColor.whiteColor;
     [self addSubview:_track];
     [self addSubview:_fill];
     return self;
@@ -105,15 +214,18 @@ static CGFloat progressThickness(void) {
 - (void)setProgress:(CGFloat)progress thickness:(CGFloat)thickness {
     _progress = MIN(1, MAX(0, progress));
     _thickness = MIN(5, MAX(0, thickness));
-    self.hidden = _thickness <= 0;
+    BOOL visible = progressBarEnabled() && _thickness > 0;
+    self.hidden = !visible;
+    _track.hidden = !visible;
+    _fill.hidden = !visible || _progress <= 0.001;
     [self setNeedsLayout];
 }
 
 - (void)layoutSubviews {
     [super layoutSubviews];
-    CGFloat horizontalInset = 8;
+    CGFloat horizontalInset = 18;
     CGFloat width = MAX(0, self.bounds.size.width - horizontalInset * 2);
-    CGFloat fillY = self.bounds.size.height - 3 - _thickness / 2;
+    CGFloat fillY = self.bounds.size.height - 6 - _thickness / 2;
     _track.frame = CGRectMake(horizontalInset, fillY, width, _thickness);
     _fill.frame = CGRectMake(horizontalInset, fillY, width * _progress, _thickness);
     _track.layer.cornerRadius = _thickness / 2;
@@ -122,47 +234,76 @@ static CGFloat progressThickness(void) {
 @end
 
 static BOOL isProgressLine(UIView *view, UIView *card) {
-    if (view == card || !view.superview) return NO;
+    if (!view || !card || view == card || !view.superview || !view.window || !card.window) return NO;
+
+    // Never mistake Taurus's own progress track/fill for Spotify's original line.
+    UIView *custom = objc_getAssociatedObject(card, &kProgressViewKey);
+    if (custom && (view == custom || SGIsInside(view, custom))) return NO;
+
     CGSize size = view.bounds.size;
     if (size.height <= 0 || size.height > 10 || size.width < MAX(200, card.bounds.size.width * 0.7)) return NO;
     CGRect frame = [view convertRect:view.bounds toView:card];
     return CGRectGetMaxY(frame) >= card.bounds.size.height - 14;
 }
 
+static void restoreOriginalProgressLine(UIView *line) {
+    if (!line) return;
+    NSNumber *originalAlpha = objc_getAssociatedObject(line, &kProgressAlphaKey);
+    NSNumber *originalHidden = objc_getAssociatedObject(line, &kProgressHiddenKey);
+    if (originalHidden) line.hidden = originalHidden.boolValue;
+    if (originalAlpha) line.alpha = originalAlpha.doubleValue;
+}
+
 static void updateMiniProgress(void) {
+    if (![NSThread isMainThread]) return;
     UIView *line = sg_progressLine;
     UIView *custom = sg_miniProgressView;
-    if (!custom) return;
-    BOOL transitioning = !SGIsInside(custom, sgr_nowPlayingRoot) || SGPlayerTransitionEnds() > 0;
-    if (line) {
-        NSNumber *originalAlpha = objc_getAssociatedObject(line, &kProgressAlphaKey);
-        BOOL hideOriginal = !transitioning && SGIsInside(line, sgr_nowPlayingRoot);
-        if (originalAlpha) line.alpha = hideOriginal ? 0 : originalAlpha.doubleValue;
-    }
-    custom.hidden = transitioning || progressThickness() <= 0;
-    if (transitioning) return;
+    if (!custom || !custom.window) return;
 
-    SPTPlayerState *state = SGPlayerState();
-    double position = state.isPaused ? state.positionAsOfTimestamp : state.position;
-    CGFloat progress = state.duration > 0 ? (CGFloat)(position / state.duration) : 0;
-    [(SGRMiniProgressView *)custom setProgress:progress thickness:progressThickness()];
+    BOOL enabled = progressBarEnabled();
+    BOOL transitioning = !SGIsInside(custom, sgr_nowPlayingRoot) || SGPlayerTransitionEnds() > 0;
+    CGFloat thick = progressThickness();
+    BOOL showCustom = enabled && !transitioning && thick > 0;
+
+    // The higher line is Spotify's native progress view. Hide it completely while
+    // Taurus's lower, inset line is active; restore its exact prior state for morphs
+    // and whenever the custom progress option is disabled.
+    if (line && line.window) {
+        NSNumber *originalAlpha = objc_getAssociatedObject(line, &kProgressAlphaKey);
+        NSNumber *originalHidden = objc_getAssociatedObject(line, &kProgressHiddenKey);
+        if (originalHidden) line.hidden = showCustom ? YES : originalHidden.boolValue;
+        if (originalAlpha) line.alpha = showCustom ? 0 : originalAlpha.doubleValue;
+    }
+
+    custom.hidden = !showCustom;
+    if (!showCustom) return;
+
+    id state = sg_safePlayerState();
+    if (!state) {
+        [(SGRMiniProgressView *)custom setProgress:0 thickness:thick];
+        return;
+    }
+    BOOL isPaused = [state respondsToSelector:@selector(isPaused)] ? [state isPaused] : YES;
+    double pos = isPaused ? sg_doubleSelector(state, @selector(positionAsOfTimestamp)) : sg_doubleSelector(state, @selector(position));
+    double dur = sg_doubleSelector(state, @selector(duration));
+    CGFloat progress = (dur > 0 && isfinite(pos) && isfinite(dur)) ? (CGFloat)(pos / dur) : 0;
+    [(SGRMiniProgressView *)custom setProgress:progress thickness:thick];
 }
 
 static void ensureMiniProgress(UIView *card) {
+    if (!card || !card.window) return;
     __block UIView *line = nil;
     SGForEachView(card, ^(UIView *view) {
         if (!line && isProgressLine(view, card)) line = view;
     });
-
     if (sg_progressLine && sg_progressLine != line) {
-        NSNumber *oldAlpha = objc_getAssociatedObject(sg_progressLine, &kProgressAlphaKey);
-        if (oldAlpha) sg_progressLine.alpha = oldAlpha.doubleValue;
+        restoreOriginalProgressLine(sg_progressLine);
     }
     sg_progressLine = line;
     if (line && !objc_getAssociatedObject(line, &kProgressAlphaKey)) {
         objc_setAssociatedObject(line, &kProgressAlphaKey, @(line.alpha), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(line, &kProgressHiddenKey, @(line.hidden), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-
     SGRMiniProgressView *progress = objc_getAssociatedObject(card, &kProgressViewKey);
     if (!progress) {
         progress = [[SGRMiniProgressView alloc] initWithFrame:CGRectZero];
@@ -171,7 +312,10 @@ static void ensureMiniProgress(UIView *card) {
     if (progress.superview != card) [card addSubview:progress];
     [card bringSubviewToFront:progress];
     progress.frame = card.bounds;
+    progress.clipsToBounds = YES;
+    progress.layer.masksToBounds = YES;
     progress.layer.cornerRadius = MIN(kCardRadius, card.bounds.size.height / 2);
+    progress.layer.cornerCurve = kCACornerCurveContinuous;
     sg_miniProgressView = progress;
     updateMiniProgress();
     if (!sg_progressTimer) {
@@ -183,47 +327,137 @@ static void ensureMiniProgress(UIView *card) {
 }
 
 static UIImage *customCardCover(void) {
-    SPTPlayerTrack *track = SGPlayerState().track;
-    NSString *uri = SGURIString(track.URI);
+    id state = sg_safePlayerState();
+    id track = sg_safeTrack(state);
+    NSString *uri = sg_safeTrackURI(track);
     if (!uri.length) return nil;
-    NSDictionary *metadata = [track respondsToSelector:@selector(metadata)] ? track.metadata : nil;
+    NSDictionary *metadata = sg_safeMetadata(track);
     NSString *albumURI = [metadata[@"album_uri"] isKindOfClass:NSString.class] ? metadata[@"album_uri"] : nil;
     NSString *path = SGTrackArtworkCoverPath(SGTrackEditFor(uri, albumURI));
     return path.length ? [UIImage imageWithContentsOfFile:path] : nil;
 }
 
+static BOOL sg_isDeviceOrConnectText(NSString *text) {
+    if (!text.length) return NO;
+    return [text isEqualToString:@"HD 450BT"] || [text containsString:@"HD 450BT"] ||
+           [text hasPrefix:@"Bluetooth"] || [text hasPrefix:@"\U0001F3A7"] ||
+           [text containsString:@"Connect"] || [text containsString:@"Listening on"] ||
+           [text containsString:@"Playing from"];
+}
+
+static BOOL sg_isConnectOrDeviceLabel(UILabel *label, UIView *card) {
+    if (!label || !card) return NO;
+    if (sg_isDeviceOrConnectText(label.text ?: @"")) return YES;
+    for (UIView *v = label; v && v != card; v = v.superview) {
+        NSString *cls = NSStringFromClass(v.class);
+        if ([cls containsString:@"Connect"] || [cls containsString:@"Device"]) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+static void sg_setLabelTextClean(UILabel *label, NSString *value) {
+    if (!label || !value.length) return;
+    if (![label.text isEqualToString:value] || label.attributedText != nil) {
+        label.attributedText = nil;
+        label.text = value;
+    }
+}
+
+
+static UIColor *sg_nowPlayingTitleColor(void) {
+    NSInteger rgb = SGInt(SGKeyPlayerTitleColor, 0xFFFFFF);
+    return [UIColor colorWithRed:((rgb >> 16) & 255) / 255.0
+                           green:((rgb >> 8) & 255) / 255.0
+                            blue:(rgb & 255) / 255.0 alpha:1.0];
+}
+
+static NSString *sg_resolvedTrackTitle(id track) {
+    if (!track || track == NSNull.null) return @"";
+    NSDictionary *metadata = sg_safeMetadata(track);
+    NSString *albumURI = [metadata[@"album_uri"] isKindOfClass:NSString.class] ? metadata[@"album_uri"] : nil;
+    NSString *uriStr = sg_safeTrackURI(track);
+    NSDictionary *edit = uriStr.length ? SGTrackEditFor(uriStr, albumURI) : nil;
+    NSString *edited = [edit[@"title"] isKindOfClass:NSString.class] ? edit[@"title"] : nil;
+    if (edited.length) return edited;
+
+    if ([track respondsToSelector:@selector(trackTitle)]) {
+        id t = [track trackTitle];
+        if ([t isKindOfClass:NSString.class] && [(NSString *)t length]) return (NSString *)t;
+    }
+    NSString *metaTitle = [metadata[@"title"] isKindOfClass:NSString.class] ? metadata[@"title"] : nil;
+    if (metaTitle.length) return metaTitle;
+
+    NSString *artistName = [metadata[@"artist_name"] isKindOfClass:NSString.class] ? metadata[@"artist_name"] : nil;
+    if ([track respondsToSelector:@selector(name)]) {
+        id n = [track name];
+        if ([n isKindOfClass:NSString.class] && [(NSString *)n length]) {
+            NSString *nameStr = (NSString *)n;
+            if (!artistName.length || ![nameStr isEqualToString:artistName]) {
+                return nameStr;
+            }
+        }
+    }
+    return @"";
+}
+
+static UILabel *sg_findTitleLabel(UIView *card, NSString *titleText) {
+    if (!card) return nil;
+    __block UILabel *identified = nil;
+    NSMutableArray<UILabel *> *candidates = [NSMutableArray array];
+
+    SGForEachView(card, ^(UIView *v) {
+        if (![v isKindOfClass:UILabel.class] || !v.window) return;
+        UILabel *lbl = (UILabel *)v;
+        if ([lbl.accessibilityIdentifier isEqualToString:@"now-playing-title-label"]) {
+            identified = lbl;
+            return;
+        }
+        if (sg_isConnectOrDeviceLabel(lbl, card)) return;
+        [candidates addObject:lbl];
+    });
+
+    if (identified) return identified;
+
+    if (titleText.length) {
+        for (UILabel *lbl in candidates) {
+            if ([lbl.text isEqualToString:titleText]) {
+                return lbl;
+            }
+        }
+    }
+
+    UILabel *largestFontLabel = nil;
+    CGFloat maxPointSize = 0.0;
+    for (UILabel *lbl in candidates) {
+        if (lbl.hidden || lbl.alpha <= 0.01) continue;
+        CGFloat pt = lbl.font.pointSize;
+        if (pt > maxPointSize) {
+            maxPointSize = pt;
+            largestFontLabel = lbl;
+        }
+    }
+    return largestFontLabel;
+}
+
 static void restyleCardContent(UIView *card) {
-    if (!card || !SGIsInside(card, sgr_nowPlayingRoot)) return;
+    if (!card || !card.window || !SGIsInside(card, sgr_nowPlayingRoot)) return;
     sg_cardContent = card;
     UIImage *customCover = customCardCover();
-    SPTPlayerTrack *track = SGPlayerState().track;
+    id state = sg_safePlayerState();
+    id track = sg_safeTrack(state);
     if (track) {
-        NSDictionary *metadata = [track.metadata isKindOfClass:NSDictionary.class] ? track.metadata : nil;
-        NSString *albumURI = [metadata[@"album_uri"] isKindOfClass:NSString.class] ? metadata[@"album_uri"] : nil;
-        NSDictionary *edit = SGTrackEditFor(SGURIString(track.URI), albumURI);
-        NSString *titleText = [edit[@"title"] isKindOfClass:NSString.class] && ((NSString *)edit[@"title"]).length ? edit[@"title"] : track.trackTitle;
-        NSString *artistText = [edit[@"artist"] isKindOfClass:NSString.class] && ((NSString *)edit[@"artist"]).length ? edit[@"artist"] : track.artistName;
-        UILabel *title = (UILabel *)SGRFindByIdentifier(card, @"now-playing-title-label", &kNowPlayingBarTitleKey);
-        UILabel *artist = (UILabel *)SGRFindByIdentifier(card, @"now-playing-subtitle-label", &kNowPlayingBarArtistKey);
-        if ([title isKindOfClass:UILabel.class] && titleText.length && ![title.text isEqualToString:titleText]) title.text = titleText;
-        if ([artist isKindOfClass:UILabel.class] && artistText.length && ![artist.text isEqualToString:artistText]) artist.text = artistText;
-        // Some full cards have no identifiers. They still need the title line, never an artist as the title.
-        if (!title || !artist) {
-            NSMutableArray<UILabel *> *labels = [NSMutableArray array];
-            SGForEachView(card, ^(UIView *v) {
-                if ([v isKindOfClass:UILabel.class] && v.window && ((UILabel *)v).text.length) [labels addObject:(UILabel *)v];
-            });
-            [labels sortUsingComparator:^NSComparisonResult(UILabel *a, UILabel *b) {
-                CGRect af = [a convertRect:a.bounds toView:card];
-                CGRect bf = [b convertRect:b.bounds toView:card];
-                return af.origin.y < bf.origin.y ? NSOrderedAscending : (af.origin.y > bf.origin.y ? NSOrderedDescending : NSOrderedSame);
-            }];
-            if ([title isKindOfClass:UILabel.class]) {
-                // Identified title handled above.
-            } else if (titleText.length && labels.count > 0) labels.firstObject.text = titleText;
-            if ([artist isKindOfClass:UILabel.class]) {
-                // Identified artist handled above.
-            } else if (artistText.length && labels.count > 1) labels[1].text = artistText;
+        NSString *titleText = sg_resolvedTrackTitle(track);
+        UILabel *title = sg_findTitleLabel(card, titleText);
+        if (title) {
+            if (titleText.length) {
+                sg_setLabelTextClean(title, titleText);
+            }
+            title.hidden = NO;
+            title.alpha = 1.0;
+            // Match the selected title color in the docked mini-player.
+            title.textColor = sg_nowPlayingTitleColor();
         }
     }
     if (customCover) {
@@ -254,13 +488,7 @@ static void restyleCardContent(UIView *card) {
     ensureMiniProgress(card);
 }
 
-
 #pragma mark - docked beside the tab bar's buttons
-
-// Minimized, the card does not shrink into the row: scaled to fit it, its text and cover came out too small to read
-// (about 0.7 of their size). The row gets a pill of the mod's own, as high as the round buttons beside it, with only
-// what is needed at that size: the cover, the title on one line and play/pause. It reads the track off the player and
-// the cover off the card, and every tap on it is passed on to Spotify's own card or to the player.
 
 static const CGFloat kPillHeight = 48, kPillInset = 4, kPillGap = 10, kToggleWidth = 44;
 
@@ -271,8 +499,8 @@ static const CGFloat kPillHeight = 48, kPillInset = 4, kPillGap = 10, kToggleWid
 @property (nonatomic, readonly) UIButton *toggle;
 @property (nonatomic, readonly) UIButton *open;
 @property (nonatomic) BOOL paused;
+
 - (void)showTitle:(NSString *)title cover:(UIImage *)cover paused:(BOOL)paused;
-// Starts a long title scrolling again (an animation does not outlive the app in the background or the pill being off screen).
 - (void)resumeMarquee;
 @end
 
@@ -289,21 +517,16 @@ static void togglePlayback(void);
     if (!(self = [super initWithEffect:effect])) return nil;
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     SGShapeGlass(self, kPillHeight / 2, YES);
-
-    // Behind everything: a touch anywhere on the pill but the button opens the player, and VoiceOver finds one element.
     _open = [UIButton buttonWithType:UIButtonTypeCustom];
     [_open addTarget:self action:@selector(opened) forControlEvents:UIControlEventTouchUpInside];
     _open.accessibilityTraits = UIAccessibilityTraitButton;
     [self.contentView addSubview:_open];
-
     _cover = [UIImageView new];
     _cover.contentMode = UIViewContentModeScaleAspectFill;
     _cover.clipsToBounds = YES;
     _cover.backgroundColor = [UIColor colorWithWhite:1 alpha:0.12];
     _cover.userInteractionEnabled = NO;
     [self.contentView addSubview:_cover];
-
-    // The title sits in a clip: a title that fits stays put, a longer one slides to its end and back so it can be read whole.
     _titleClip = [UIView new];
     _titleClip.clipsToBounds = YES;
     _titleClip.userInteractionEnabled = NO;
@@ -316,7 +539,6 @@ static void togglePlayback(void);
     _title.userInteractionEnabled = NO;
     [_titleClip addSubview:_title];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(resumeMarquee) name:UIApplicationDidBecomeActiveNotification object:nil];
-
     _toggle = [UIButton buttonWithType:UIButtonTypeCustom];
     _toggle.tintColor = SGRPrimary();
     [_toggle addTarget:self action:@selector(toggled) forControlEvents:UIControlEventTouchUpInside];
@@ -330,10 +552,11 @@ static void togglePlayback(void);
     CGRect bounds = self.bounds;
     CGFloat side = bounds.size.height - 2 * kPillInset;
     _open.frame = bounds;
-    BOOL rounded = SGFlag(SGRKeyNowPlayingRoundedArtwork, NO);
+    BOOL appleMusic = SGAppearanceModeStored() == SGAppearanceModeAppleMusic;
+    BOOL rounded = SGFlag(SGRKeyNowPlayingRoundedArtwork, NO) || appleMusic;
     CGFloat coverX = kPillInset + (rounded ? 2 : 0);
     _cover.frame = CGRectMake(coverX, kPillInset, side, side);
-    _cover.layer.cornerRadius = rounded ? MIN(9, side * 0.22) : side / 2;
+    _cover.layer.cornerRadius = rounded ? (appleMusic ? 7.0 : MIN(9, side * 0.22)) : side / 2;
     _cover.layer.cornerCurve = kCACornerCurveContinuous;
     CGFloat toggleWidth = MIN(kToggleWidth, bounds.size.width / 3);
     _toggle.frame = CGRectMake(bounds.size.width - toggleWidth - 6, 0, toggleWidth, bounds.size.height);
@@ -346,19 +569,17 @@ static const CGFloat kMarqueeSpeed = 32, kMarqueePause = 1.4, kMarqueeFade = 18;
 
 - (void)layoutTitle {
     CGFloat clip = _titleClip.bounds.size.width, height = _titleClip.bounds.size.height;
-    CGFloat text = ceil([_title.text ?: @"" sizeWithAttributes:@{NSFontAttributeName: _title.font}].width);
+    CGFloat text = ceil([(_title.text ?: @"") sizeWithAttributes:@{NSFontAttributeName: _title.font}].width);
     BOOL overflows = text > clip + 0.5 && clip > 0;
     BOOL moves = overflows && !UIAccessibilityIsReduceMotionEnabled();
-    // Under Reduce Motion a long title is cut with an ellipsis instead, as before.
     CGRect frame = CGRectMake(0, 0, moves ? text : clip, height);
-    NSString *key = [NSString stringWithFormat:@"%@|%.1f|%d", _title.text, clip, moves];
+    NSString *key = [NSString stringWithFormat:@"%@|%.1f|%d", _title.text ?: @"", clip, moves];
     if (!CGRectEqualToRect(_title.frame, frame)) _title.frame = frame;
     BOOL running = [_title.layer animationForKey:@"marquee"] != nil;
     if ([key isEqualToString:_marqueeKey] && running == moves) return;
     _marqueeKey = key;
     [_title.layer removeAnimationForKey:@"marquee"];
-    // The right edge fades out while a title runs on past it.
-    if (moves) {
+    if (moves && clip > kMarqueeFade) {
         CAGradientLayer *mask = [CAGradientLayer layer];
         mask.frame = _titleClip.bounds;
         mask.startPoint = CGPointMake(0, 0.5);
@@ -409,12 +630,12 @@ static const CGFloat kMarqueeSpeed = 32, kMarqueePause = 1.4, kMarqueeFade = 18;
         _title.text = title;
         [self setNeedsLayout];
     }
-    _open.accessibilityLabel = _title.text;
+    _open.accessibilityLabel = _title.text ?: @"";
     if (_cover.image != cover) _cover.image = cover;
     if (_paused != paused) {
-        // The glyph swaps in place, so the button does not jump while the track goes on.
-        [UIView transitionWithView:_toggle duration:SGRReduceMotion() ? 0 : 0.15 options:UIViewAnimationOptionTransitionCrossDissolve
-                        animations:^{ [self setPaused:paused]; } completion:nil];
+        [UIView transitionWithView:_toggle duration:SGRReduceMotion() ? 0 : 0.15 options:UIViewAnimationOptionTransitionCrossDissolve animations:^{
+            [self setPaused:paused];
+        } completion:nil];
     }
 }
 
@@ -434,8 +655,8 @@ static SGRMiniPlayer *miniPlayer(void) {
     return sg_mini;
 }
 
-// The cover the card shows, which Spotify loads a moment after a new track: read off the card on each of its layout passes.
 static UIImage *cardCover(void) {
+    if (!sg_cardArtwork || !sg_cardArtwork.window) return nil;
     __block UIImage *image = nil;
     SGForEachView(sg_cardArtwork, ^(UIView *v) {
         if (!image && [v isKindOfClass:UIImageView.class]) image = ((UIImageView *)v).image;
@@ -444,21 +665,26 @@ static UIImage *cardCover(void) {
 }
 
 static UIImage *currentCover(void) {
-    SPTPlayerState *state = SGPlayerState();
+    id state = sg_safePlayerState();
+    id track = sg_safeTrack(state);
+    NSString *uri = sg_safeTrackURI(track);
     UIImage *custom = customCardCover();
     if (custom) return custom;
     NSString *artworkTrack = nil;
     UIImage *artwork = SGRNowPlayingArtwork(&artworkTrack, NULL);
-    if (artwork && [artworkTrack isEqualToString:SGURIString(state.track.URI)]) return artwork;
+    if (artwork && uri.length && [artworkTrack isEqualToString:uri]) return artwork;
     return cardCover();
 }
 
 static BOOL hasTrack(void) {
-    return SGPlayerState().track.trackTitle.length > 0;
+    id state = sg_safePlayerState();
+    id track = sg_safeTrack(state);
+    return sg_resolvedTrackTitle(track).length > 0;
 }
 
 void SGRNowPlayingBarRefresh(void) {
-    if (sg_cardContent && SGIsInside(sg_cardContent, sgr_nowPlayingRoot)) restyleCardContent(sg_cardContent);
+    if (![NSThread isMainThread]) return;
+    if (sg_cardContent && sg_cardContent.window && SGIsInside(sg_cardContent, sgr_nowPlayingRoot)) restyleCardContent(sg_cardContent);
     updateMiniProgress();
     [sg_mini setNeedsLayout];
     [sg_mini layoutIfNeeded];
@@ -470,24 +696,31 @@ BOOL SGRNowPlayingAvailable(void) {
 }
 
 static void refreshMini(void) {
+    if (![NSThread isMainThread]) return;
     SGRMiniPlayer *mini = sg_mini;
     if (!mini) return;
-    SPTPlayerState *state = SGPlayerState();
-    [mini showTitle:state.track.trackTitle cover:currentCover() paused:state.isPaused];
+    id state = sg_safePlayerState();
+    id track = sg_safeTrack(state);
+    BOOL isPaused = (state && [state respondsToSelector:@selector(isPaused)]) ? [state isPaused] : YES;
+    [mini showTitle:sg_resolvedTrackTitle(track) cover:currentCover() paused:isPaused];
 }
 
 static void togglePlayback(void) {
-    id<SPTPlayer> player = SGKaraokePlayer();
-    if (!player) return;
-    if (SGPlayerState().isPaused) [player resume:nil];
-    else [player pause:nil];
+    id player = SGKaraokePlayer();
+    if (!player || player == NSNull.null) return;
+    id state = sg_safePlayerState();
+    BOOL isPaused = (state && [state respondsToSelector:@selector(isPaused)]) ? [state isPaused] : YES;
+    if (isPaused) {
+        if ([player respondsToSelector:@selector(resume:)]) [player resume:nil];
+    } else {
+        if ([player respondsToSelector:@selector(pause:)]) [player pause:nil];
+    }
 }
 
-// A tap on the pill is the card's own: Spotify's tap recognizer sits on the card or on a view around it, and is fired
-// from the card outwards so the play button's own recognizer is never reached.
 static void openPlayer(void) {
     UIView *stop = sg_container.viewIfLoaded;
     for (UIView *v = sgr_nowPlayingCard ?: sg_cardArtwork; v; v = v.superview) {
+        if (!v.window) break;
         if (SGRFireTapRecognizers(v)) return;
         if (v == stop) break;
     }
@@ -501,10 +734,12 @@ static NSUInteger sg_miniRefreshGeneration, sg_miniTrackGeneration;
 static NSString *sg_miniTrackURI;
 
 @implementation SGRMiniPlayerWatcher
+
 - (void)playerStateDidChange:(SPTPlayerState *)state {
     NSUInteger refreshGeneration = ++sg_miniRefreshGeneration;
-    NSString *trackURI = SGURIString(state.track.URI);
-    BOOL trackChanged = ![trackURI isEqualToString:sg_miniTrackURI];
+    id track = sg_safeTrack(state);
+    NSString *trackURI = sg_safeTrackURI(track) ?: @"";
+    BOOL trackChanged = ![trackURI isEqualToString:(sg_miniTrackURI ?: @"")];
     if (trackChanged) {
         sg_miniTrackURI = [trackURI copy];
         sg_miniTrackGeneration++;
@@ -512,12 +747,10 @@ static NSString *sg_miniTrackURI;
     NSUInteger generation = sg_miniTrackGeneration;
     dispatch_async(dispatch_get_main_queue(), ^{
         if (refreshGeneration != sg_miniRefreshGeneration) return;
-        // The queue ended with the bar minimized: the pill has nothing left to show, so the whole bar comes back.
         if (!hasTrack() && SGRTabBarMinimized()) SGRSetTabBarMinimized(NO, YES);
         refreshMini();
     });
     if (!trackChanged) return;
-    // A new track's cover reaches the card a little after the state does.
     for (NSNumber *delay in @[@0.3, @1, @2.5]) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             if (generation == sg_miniTrackGeneration) refreshMini();
@@ -530,30 +763,24 @@ static SGRMiniPlayerWatcher *sg_miniWatcher;
 static id sg_artworkObserver;
 
 static void applyDock(BOOL animated) {
+    if (![NSThread isMainThread]) return;
     UIView *view = sg_container.viewIfLoaded;
     UIView *host = sg_dockHost;
     UIVisualEffectView *glass = sg_cardGlass;
-    if (!view || !host || !host.window || glass.superview != view) return;
-
-    // Nothing is playing (or the player has not reported): there is no pill, and the card stays as Spotify has it.
+    if (!view || !view.window || !host || !host.window || !glass || glass.superview != view) return;
     BOOL docked = sg_docked && hasTrack();
     SGRMiniPlayer *mini = miniPlayer();
     if (mini.superview != host) [host addSubview:mini];
     refreshMini();
-
     CGRect card = [host convertRect:glass.bounds fromView:glass];
     CGRect row = [host convertRect:sg_dockRow fromView:nil];
-    // The pill is as high as the buttons beside it, and keeps their middle.
     CGRect pill = CGRectMake(row.origin.x, CGRectGetMidY(row) - kPillHeight / 2, row.size.width, kPillHeight);
     CGRect target = docked ? pill : card;
     CGFloat pillAlpha = docked ? 1 : 0, cardAlpha = docked ? 0 : 1;
-
     BOOL settled = CGRectEqualToRect(mini.frame, target) && mini.alpha == pillAlpha && view.alpha == cardAlpha;
     mini.userInteractionEnabled = docked;
     view.userInteractionEnabled = !docked;
     if (settled) return;
-
-    // Out of sight, the pill waits on the card, so it comes out of it on the way down and goes back into it on the way up.
     if (mini.alpha < 0.01 && docked) {
         [mini resumeMarquee];
         [UIView performWithoutAnimation:^{
@@ -571,10 +798,7 @@ static void applyDock(BOOL animated) {
         [UIView performWithoutAnimation:apply];
         return;
     }
-    // A spring with no bounce: nothing was thrown, and it starts from wherever the pill is now if it is turned around.
-    [UIView animateWithDuration:0.5 delay:0 usingSpringWithDamping:1 initialSpringVelocity:0
-                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
-                     animations:apply completion:nil];
+    [UIView animateWithDuration:0.5 delay:0 usingSpringWithDamping:1 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:apply completion:nil];
 }
 
 void SGRDockNowPlayingCard(BOOL docked, CGRect row, UIView *host, BOOL animated) {
@@ -585,41 +809,37 @@ void SGRDockNowPlayingCard(BOOL docked, CGRect row, UIView *host, BOOL animated)
 }
 
 static void styleNowPlayingBar(UIViewController *container) {
+    if (![NSThread isMainThread] || !container || !container.isViewLoaded || !container.view.window) return;
     UIViewController *barVC = container.childViewControllers.firstObject;
     UIView *bar = barVC.viewIfLoaded ?: container.view;
+    if (!bar) return;
     sgr_nowPlayingRoot = bar;
     sg_container = container;
-
     UIView *card = sgr_nowPlayingCard;
-    if (!card || !SGIsInside(card, bar)) card = sgr_nowPlayingCard = detectColoredCard(bar);
-
+    if (!card || !card.window || !SGIsInside(card, bar)) card = sgr_nowPlayingCard = detectColoredCard(bar);
     container.view.layer.backgroundColor = NULL;
     SGStripBackgrounds(bar);
-
+    sgr_hideStrayPlayingSongInView(container.view);
     CGRect frame = card ? SGFrameIn(card, container.view) : contentBounds(bar, container.view);
     if (CGRectIsNull(frame)) return;
     frame.size.height = MIN(frame.size.height, 80);
     if (frame.size.height < 30 || frame.size.width < 100) return;
-
-    CGFloat radius = MIN(kCardRadius, frame.size.height / 2);
+    CGFloat radius = SGAppearanceModeStored() == SGAppearanceModeAppleMusic ? MIN(18, frame.size.height / 2) : MIN(kCardRadius, frame.size.height / 2);
     if (card) {
         roundView(card, radius);
     }
     restyleCardContent(card ?: bar);
-
     UIVisualEffectView *glass = SGGlassFor(container.view, &kGlassKey);
+    if (!glass) return;
     if (glass.overrideUserInterfaceStyle != UIUserInterfaceStyleDark) glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     sg_cardGlass = glass;
     glass.frame = frame;
     SGShapeGlass(glass, radius, NO);
-    // A new track can change the card's size and brings its cover; the pill follows them.
     if (sg_docked) applyDock(NO);
     else refreshMini();
-
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        SGLog(@"now playing card %@ at %@ (bar %@, container %@)", card.class, NSStringFromCGRect(frame),
-              NSStringFromCGRect(bar.frame), NSStringFromCGRect(container.view.bounds));
+        SGLog(@"now playing card %@ at %@ (bar %@, container %@)", card.class, NSStringFromCGRect(frame), NSStringFromCGRect(bar.frame), NSStringFromCGRect(container.view.bounds));
     });
 }
 
@@ -634,31 +854,36 @@ static void styleNowPlayingBar(UIViewController *container) {
 - (void)viewDidLayoutSubviews {
     %orig;
     UIViewController *parent = ((UIViewController *)self).parentViewController;
-    if ([NSStringFromClass(parent.class) containsString:@"NowPlayingBarContainer"]) styleNowPlayingBar(parent);
+    if (parent && [NSStringFromClass(parent.class) containsString:@"NowPlayingBarContainer"]) styleNowPlayingBar(parent);
 }
 %end
 
 %ctor {
     if (!SGRedesignedUI()) return;
+    [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerTitleColorDidChangeNotification
+                                                        object:nil
+                                                         queue:NSOperationQueue.mainQueue
+                                                    usingBlock:^(NSNotification *note) {
+        (void)note;
+        SGRNowPlayingBarRefresh();
+    }];
     %init;
-    [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerTransitionNotification
-                                                       object:nil
-                                                       queue:NSOperationQueue.mainQueue
-                                                  usingBlock:^(NSNotification *note) {
+    [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerTransitionNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
         updateMiniProgress();
     }];
     sg_miniWatcher = [SGRMiniPlayerWatcher new];
     SGAddPlayerStateObserver(sg_miniWatcher);
     [NSNotificationCenter.defaultCenter addObserverForName:SGLocalFileEditsDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
         refreshMini();
-        dispatch_async(dispatch_get_main_queue(), ^{ refreshMini(); });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            refreshMini();
+        });
     }];
-    sg_artworkObserver = [NSNotificationCenter.defaultCenter addObserverForName:SGRNowPlayingArtworkDidChangeNotification
-                                                                          object:nil
-                                                                           queue:NSOperationQueue.mainQueue
-                                                                      usingBlock:^(NSNotification *note) {
-        NSString *trackURI = SGURIString(SGPlayerState().track.URI);
-        if ([note.userInfo[@"trackURI"] isEqualToString:trackURI]) refreshMini();
+    sg_artworkObserver = [NSNotificationCenter.defaultCenter addObserverForName:SGRNowPlayingArtworkDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        id state = sg_safePlayerState();
+        id track = sg_safeTrack(state);
+        NSString *trackURI = sg_safeTrackURI(track);
+        if (trackURI.length && [note.userInfo[@"trackURI"] isEqualToString:trackURI]) refreshMini();
     }];
     SGRequireClasses(@[
         @"_TtC18NowPlaying_BarImpl36NowPlayingBarContainerViewController",

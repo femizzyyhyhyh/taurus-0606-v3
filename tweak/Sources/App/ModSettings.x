@@ -1,3 +1,7 @@
+#import <objc/runtime.h>
+#import <QuartzCore/QuartzCore.h>
+#import <Metal/Metal.h>
+#import <UIKit/UIKit.h>
 #import "Core/SGCore.h"
 #import "Settings/SGPage.h"
 #import "Settings/SGPageStyle.h"
@@ -17,46 +21,458 @@
 #import "Shared/Haptics/Haptics.h"
 #import "Shared/Downloads/Downloads.h"
 #import "Shared/ListeningStats/ListeningStats.h"
+#import "Shared/LosslessSoulseek/LosslessSoulseek.h"
+#import "Shared/FlashlightSync/FlashlightSync.h"
 #import "App/About/About.h"
 #import "Pages.h"
 #import "Shared/AutoMix/AutoMix.h"
+#import "Shared/GameMode/GameMode.h"
+#import "Shared/PlayerTitleColor/PlayerTitleColor.h"
+#import "Redesigned/Playlist/PlaylistMotion.h"
+#import "Shared/AirPlay/AirPlay.h"
+#import "Shared/NOVA/NOVA.h"
+#import "Shared/TaurusIntro/TaurusOnboarding.h"
 
 static const CGFloat kRowHeight = 56;
-static char kRowKey, kInsetKey;
+static char kInsetKey, kRowKey, kVisualizerLayerKey;
+static __weak UIView *sg_drawerRoot;
 
-// The Misc page's switch that hides the Discord banner row in modSettingsPage below.
 #define SGKeyHideDiscordBanner @"spotifyglass.hide.discordBanner"
 
-static SGModRow *pageRow(NSString *title, NSString *symbol, UIViewController *(^page)(void)) {
-    return SGWithSymbol(SGPageRow(title, page), symbol);
+#define SGKeyVisualizerStyle @"spotifyglass.taurus.visualizer.style"
+#define SGKeyVisualizerSensitivity @"spotifyglass.taurus.visualizer.sensitivity"
+#define SGKeyVisualizerSmoothness @"spotifyglass.taurus.visualizer.smoothness"
+#define SGVisDidChangeNotification @"com.spotifyglass.taurus.visualizer.didChange"
+
+static NSString *SGCurrentVisualizerStyle(void) {
+    NSString *style = [NSUserDefaults.standardUserDefaults stringForKey:SGKeyVisualizerStyle];
+    return style.length > 0 ? style : @"Fluid Hills";
 }
 
-// How long the wordmark takes to carry its spectrum all the way round, matching the glow switch's turn.
-static const double kRainbowSpinSeconds = 4;
-
-static UIColor *SGRainbowTextColor(CGFloat width, CGFloat height, double phase) {
-    width = MAX(1, width);
-    height = MAX(1, height);
-    NSArray<UIColor *> *stops = SGGlowRainbowColors();
-    NSUInteger count = stops.count;
-    if (count < 2) return UIColor.whiteColor;
-    NSMutableArray *colors = [NSMutableArray arrayWithCapacity:count];
-    for (UIColor *stop in stops) [colors addObject:(id)stop.CGColor];
-    CGFloat *locations = malloc(sizeof(CGFloat) * count);
-    for (NSUInteger i = 0; i < count; i++) locations[i] = (CGFloat)i / (CGFloat)(count - 1);
-    CGFloat offset = (CGFloat)phase * width;
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(width, height)];
-    UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
-        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-        CGGradientRef gradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, locations);
-        CGContextDrawLinearGradient(context.CGContext, gradient, CGPointMake(-offset, 0), CGPointMake(width - offset, 0), 0);
-        CGContextDrawLinearGradient(context.CGContext, gradient, CGPointMake(width - offset, 0), CGPointMake(2 * width - offset, 0), 0);
-        CGGradientRelease(gradient);
-        CGColorSpaceRelease(space);
-    }];
-    free(locations);
-    return [UIColor colorWithPatternImage:image];
+static void SGSetVisualizerStyle(NSString *style) {
+    NSString *clean = style.length > 0 ? style : @"Fluid Hills";
+    [NSUserDefaults.standardUserDefaults setObject:clean forKey:SGKeyVisualizerStyle];
+    [NSNotificationCenter.defaultCenter postNotificationName:SGVisDidChangeNotification object:clean];
 }
+
+static float SGCurrentVisualizerSensitivity(void) {
+    id val = [NSUserDefaults.standardUserDefaults objectForKey:SGKeyVisualizerSensitivity];
+    return val ? [val floatValue] : 1.0f;
+}
+
+static void SGSetVisualizerSensitivity(float val) {
+    float clamped = MAX(0.2f, MIN(2.5f, val));
+    [NSUserDefaults.standardUserDefaults setFloat:clamped forKey:SGKeyVisualizerSensitivity];
+    [NSNotificationCenter.defaultCenter postNotificationName:SGVisDidChangeNotification object:nil];
+}
+
+static float SGCurrentVisualizerSmoothness(void) {
+    id val = [NSUserDefaults.standardUserDefaults objectForKey:SGKeyVisualizerSmoothness];
+    return val ? [val floatValue] : 0.65f;
+}
+
+static void SGSetVisualizerSmoothness(float val) {
+    float clamped = MAX(0.05f, MIN(0.98f, val));
+    [NSUserDefaults.standardUserDefaults setFloat:clamped forKey:SGKeyVisualizerSmoothness];
+    [NSNotificationCenter.defaultCenter postNotificationName:SGVisDidChangeNotification object:nil];
+}
+
+static char kPlanBadgeLabelKey;
+
+static NSString *sidebarBadgeText(void) {
+    return @"Taurus 2";
+}
+
+static void stylePlanBadgeLabel(UILabel *label) {
+    if (!label) return;
+    UIColor *green = [UIColor colorWithRed:0.12
+                                     green:0.72
+                                      blue:0.34
+                                     alpha:1.0];
+    label.attributedText = nil;
+    label.text = sidebarBadgeText();
+    label.textColor = UIColor.whiteColor;
+    label.backgroundColor = UIColor.clearColor;
+    // Find the badge container surrounding the text.
+    UIView *pill = label.superview;
+    for (int i = 0; i < 4 && pill.superview; i++) {
+        UIView *parent = pill.superview;
+        if (parent.bounds.size.width >= label.bounds.size.width + 12 &&
+            parent.bounds.size.height >= label.bounds.size.height &&
+            parent.bounds.size.height <= label.bounds.size.height + 24) {
+            pill = parent;
+            break;
+        }
+        pill = parent;
+    }
+    pill.backgroundColor = green;
+    pill.layer.backgroundColor = green.CGColor;
+    pill.layer.cornerRadius = CGRectGetHeight(pill.bounds) / 2.0;
+    pill.clipsToBounds = YES;
+    objc_setAssociatedObject(
+        label,
+        &kPlanBadgeLabelKey,
+        @YES,
+        OBJC_ASSOCIATION_RETAIN_NONATOMIC
+    );
+}
+
+static void updatePlanBadge(UIView *root) {
+    if (!root) return;
+
+    if ([root isKindOfClass:UILabel.class]) {
+        UILabel *label = (UILabel *)root;
+
+        NSString *text = label.attributedText
+            ? label.attributedText.string
+            : label.text;
+
+        if ([text isEqualToString:@"Spotify Free"] ||
+            objc_getAssociatedObject(label, &kPlanBadgeLabelKey)) {
+            stylePlanBadgeLabel(label);
+        }
+    }
+
+    if ([root isKindOfClass:UIButton.class]) {
+        UIButton *button = (UIButton *)root;
+        NSString *text = [button titleForState:UIControlStateNormal];
+
+        if ([text isEqualToString:@"Spotify Free"]) {
+            [button setTitle:@"Taurus 2"
+                    forState:UIControlStateNormal];
+            [button setTitleColor:UIColor.whiteColor
+                         forState:UIControlStateNormal];
+            button.backgroundColor =
+                [UIColor colorWithRed:0.12 green:0.72 blue:0.34 alpha:1];
+            button.layer.cornerRadius = 8.0;
+            button.clipsToBounds = YES;
+        }
+    }
+
+    for (UIView *child in root.subviews) {
+        updatePlanBadge(child);
+    }
+}
+
+%hook UILabel
+
+- (void)setText:(NSString *)text {
+    %orig;
+
+    if ([text isEqualToString:@"Spotify Free"]) {
+        stylePlanBadgeLabel(self);
+    }
+}
+
+- (void)setAttributedText:(NSAttributedString *)text {
+    %orig;
+
+    if ([text.string isEqualToString:@"Spotify Free"]) {
+        stylePlanBadgeLabel(self);
+    }
+}
+
+%end
+
+%hook UIButton
+
+- (void)setTitle:(NSString *)title forState:(UIControlState)state {
+    %orig;
+
+    if (state == UIControlStateNormal &&
+        [title isEqualToString:@"Spotify Free"]) {
+        updatePlanBadge(self);
+    }
+}
+
+%end
+
+static SGModRow *coloredPageRow(NSString *title, NSString *symbol, UIColor *badgeColor, UIViewController *(^page)(void)) {
+    SGModRow *row = SGWithSymbol(SGPageRow(title, page), symbol);
+    if (badgeColor) {
+        row.color = badgeColor;
+    }
+    return row;
+}
+
+#pragma mark - Taurus 0.61.0 Visualizer & Shader Overlay + Style Picker
+
+@interface SGTaurusVisualizerLayer : CALayer
+@property (nonatomic, copy) NSString *styleName;
+@property (nonatomic, assign) float sensitivity;
+@property (nonatomic, assign) float smoothness;
+@property (nonatomic, assign) CGFloat phase;
+- (void)syncPreferences;
+- (void)stepFrame:(CFTimeInterval)dt;
+@end
+
+@implementation SGTaurusVisualizerLayer {
+    CGFloat _levels[16];
+}
+
+- (instancetype)init {
+    if (!(self = [super init])) return nil;
+    [self syncPreferences];
+    for (int i = 0; i < 16; i++) {
+        _levels[i] = 0.35 + 0.35 * sin(i * 0.6);
+    }
+    self.needsDisplayOnBoundsChange = YES;
+    return self;
+}
+
+- (void)syncPreferences {
+    _styleName = SGCurrentVisualizerStyle();
+    _sensitivity = SGCurrentVisualizerSensitivity();
+    _smoothness = SGCurrentVisualizerSmoothness();
+    [self setNeedsDisplay];
+}
+
+- (void)stepFrame:(CFTimeInterval)dt {
+    _styleName = SGCurrentVisualizerStyle();
+    _sensitivity = SGCurrentVisualizerSensitivity();
+    _smoothness = SGCurrentVisualizerSmoothness();
+    _phase += dt * (1.45 + _sensitivity * 0.7);
+    if (_phase > 10000.0) _phase = fmod(_phase, 2.0 * M_PI);
+
+    CGFloat decay = MAX(0.05, MIN(0.92, _smoothness));
+    for (int i = 0; i < 16; i++) {
+        CGFloat wave = 0.5 + 0.5 * sin(_phase * (0.9 + i * 0.19) + i * 0.6);
+        CGFloat target = MIN(1.0, wave * (0.55 + 0.55 * _sensitivity));
+        _levels[i] = _levels[i] * decay + target * (1.0 - decay);
+    }
+    [self setNeedsDisplay];
+}
+
+- (void)drawInContext:(CGContextRef)ctx {
+    CGRect b = self.bounds;
+    if (CGRectIsEmpty(b)) return;
+    CGContextSetShouldAntialias(ctx, true);
+
+    UIColor *accent = SGGreen() ?: [UIColor systemGreenColor];
+    CGFloat r = 0, g = 0, bl = 0, a = 0;
+    [accent getRed:&r green:&g blue:&bl alpha:&a];
+    if (r + g + bl < 0.05) {
+        r = 0.12; g = 0.84; bl = 0.38;
+    }
+
+    if ([_styleName isEqualToString:@"Bars Shader"]) {
+        int bars = 16;
+        CGFloat gap = 4.0;
+        CGFloat barW = MAX(4.0, (b.size.width - gap * (bars + 1)) / bars);
+        for (int i = 0; i < bars; i++) {
+            CGFloat h = MAX(10.0, (b.size.height * 0.72) * _levels[i]);
+            CGFloat x = gap + i * (barW + gap);
+            CGFloat y = b.size.height - h - 8.0;
+            UIBezierPath *pill = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(x, y, barW, h) cornerRadius:barW * 0.5];
+            CGContextSetFillColorWithColor(ctx, [UIColor colorWithRed:r green:g blue:bl alpha:0.78].CGColor);
+            CGContextAddPath(ctx, pill.CGPath);
+            CGContextFillPath(ctx);
+        }
+    } else if ([_styleName isEqualToString:@"Halo Shader"]) {
+        CGPoint center = CGPointMake(CGRectGetMidX(b), CGRectGetMidY(b));
+        CGFloat baseRadius = MIN(b.size.width, b.size.height) * 0.20;
+        for (int ring = 0; ring < 3; ring++) {
+            CGFloat pulse = _levels[(ring * 4) % 16] * 16.0;
+            CGFloat rad = baseRadius + ring * 15.0 + pulse;
+            CGRect circleRect = CGRectMake(center.x - rad, center.y - rad, rad * 2.0, rad * 2.0);
+            CGContextSetStrokeColorWithColor(ctx, [UIColor colorWithRed:r green:g blue:bl alpha:0.78 - ring * 0.18].CGColor);
+            CGContextSetLineWidth(ctx, 3.2 - ring * 0.6);
+            CGContextStrokeEllipseInRect(ctx, circleRect);
+        }
+    } else if ([_styleName isEqualToString:@"Spectrum Wave"]) {
+        CGContextBeginPath(ctx);
+        CGFloat baseY = b.size.height * 0.72;
+        CGContextMoveToPoint(ctx, 0, b.size.height);
+        for (int i = 0; i <= 15; i++) {
+            CGFloat x = (b.size.width / 15.0) * i;
+            CGFloat y = baseY - (_levels[i] * b.size.height * 0.42);
+            CGContextAddLineToPoint(ctx, x, y);
+        }
+        CGContextAddLineToPoint(ctx, b.size.width, b.size.height);
+        CGContextClosePath(ctx);
+        CGContextSetFillColorWithColor(ctx, [UIColor colorWithRed:r green:g blue:bl alpha:0.55].CGColor);
+        CGContextFillPath(ctx);
+    } else {
+        CGContextBeginPath(ctx);
+        CGFloat midY = b.size.height * 0.76;
+        CGContextMoveToPoint(ctx, 0, b.size.height);
+        int steps = 28;
+        for (int i = 0; i <= steps; i++) {
+            CGFloat frac = (CGFloat)i / (CGFloat)steps;
+            CGFloat x = frac * b.size.width;
+            CGFloat amp = _levels[i % 16] * 26.0;
+            CGFloat y = midY - amp * sin(frac * M_PI * 2.0 + _phase);
+            CGContextAddLineToPoint(ctx, x, y);
+        }
+        CGContextAddLineToPoint(ctx, b.size.width, b.size.height);
+        CGContextClosePath(ctx);
+        CGContextSetFillColorWithColor(ctx, [UIColor colorWithRed:r green:g blue:bl alpha:0.58].CGColor);
+        CGContextFillPath(ctx);
+    }
+}
+@end
+
+@interface SGVisualizerStylePickerController : UITableViewController
+@end
+
+@implementation SGVisualizerStylePickerController {
+    NSArray<NSString *> *_styles;
+}
+
+- (instancetype)init {
+    if (!(self = [super initWithStyle:UITableViewStyleInsetGrouped])) return nil;
+    self.title = @"Visualizer style";
+    _styles = @[ @"Fluid Hills", @"Bars Shader", @"Halo Shader", @"Spectrum Wave" ];
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    self.tableView.backgroundColor = SGPageBackground();
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    return 2;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return section == 0 ? (NSInteger)_styles.count : 2;
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    return section == 0 ? @"Visualizer & shader style" : @"Shader response";
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    if (section == 0) {
+        return @"Rebuilt for Taurus 0.61.0 UI. Bars and Halo shaders use lightweight CoreAnimation layers so they stay responsive.";
+    }
+    return @"Adjust reactivity and smoothing for the active visualizer shader.";
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"SGVisStyleCell"];
+    if (!cell) {
+        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:@"SGVisStyleCell"];
+    }
+    cell.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    cell.textLabel.textColor = UIColor.whiteColor;
+    cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+    cell.accessoryView = nil;
+
+    if (indexPath.section == 0) {
+        NSString *style = _styles[indexPath.row];
+        cell.textLabel.text = style;
+        BOOL selected = [SGCurrentVisualizerStyle() isEqualToString:style];
+        cell.accessoryType = selected ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+        cell.tintColor = SGGreen() ?: UIColor.systemGreenColor;
+    } else if (indexPath.row == 0) {
+        cell.textLabel.text = @"Sensitivity";
+        cell.accessoryType = UITableViewCellAccessoryNone;
+        UISlider *slider = [[UISlider alloc] initWithFrame:CGRectMake(0, 0, 120, 28)];
+        slider.minimumValue = 0.2f;
+        slider.maximumValue = 2.5f;
+        slider.value = SGCurrentVisualizerSensitivity();
+        slider.tintColor = SGGreen() ?: UIColor.systemGreenColor;
+        [slider addTarget:self action:@selector(sensitivityChanged:) forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = slider;
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"%.1fx", SGCurrentVisualizerSensitivity()];
+    } else {
+        cell.textLabel.text = @"Smoothness";
+        cell.accessoryType = UITableViewCellAccessoryNone;
+        UISlider *slider = [[UISlider alloc] initWithFrame:CGRectMake(0, 0, 120, 28)];
+        slider.minimumValue = 0.05f;
+        slider.maximumValue = 0.98f;
+        slider.value = SGCurrentVisualizerSmoothness();
+        slider.tintColor = SGGreen() ?: UIColor.systemGreenColor;
+        [slider addTarget:self action:@selector(smoothnessChanged:) forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = slider;
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"%d%%", (int)llround(SGCurrentVisualizerSmoothness() * 100.0)];
+    }
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (indexPath.section == 0) {
+        SGSetVisualizerStyle(_styles[indexPath.row]);
+        [tableView reloadSections:[NSIndexSet indexSetWithIndex:0] withRowAnimation:UITableViewRowAnimationNone];
+    }
+}
+
+- (void)sensitivityChanged:(UISlider *)sender {
+    SGSetVisualizerSensitivity(sender.value);
+    [self.tableView reloadRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:0 inSection:1]] withRowAnimation:UITableViewRowAnimationNone];
+}
+
+- (void)smoothnessChanged:(UISlider *)sender {
+    SGSetVisualizerSmoothness(sender.value);
+    [self.tableView reloadRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:1 inSection:1]] withRowAnimation:UITableViewRowAnimationNone];
+}
+@end
+
+static NSHashTable<SGTaurusVisualizerLayer *> *sg_activeVisLayers;
+
+@interface SGTaurusVisDriver : NSObject
++ (instancetype)shared;
+- (void)tick:(CADisplayLink *)link;
+@end
+
+@implementation SGTaurusVisDriver {
+    CADisplayLink *_link;
+    CFTimeInterval _last;
+}
+
++ (instancetype)shared {
+    static SGTaurusVisDriver *d;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ d = [SGTaurusVisDriver new]; });
+    return d;
+}
+
+- (instancetype)init {
+    if (!(self = [super init])) return nil;
+    _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
+    _link.preferredFrameRateRange = CAFrameRateRangeMake(24, 30, 30);
+    [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    return self;
+}
+
+- (void)tick:(CADisplayLink *)link {
+    CFTimeInterval dt = _last > 0 ? MIN(link.timestamp - _last, 0.1) : (1.0 / 30.0);
+    _last = link.timestamp;
+    for (SGTaurusVisualizerLayer *layer in sg_activeVisLayers.allObjects) {
+        if (layer.superlayer) {
+            [layer stepFrame:dt];
+        } else {
+            [sg_activeVisLayers removeObject:layer];
+        }
+    }
+}
+@end
+
+static void sg_attachVisualizerToView(UIView *view) {
+    if (!view || view.bounds.size.width < 120 || view.bounds.size.height < 60) return;
+    [SGTaurusVisDriver shared];
+    if (!sg_activeVisLayers) {
+        sg_activeVisLayers = [NSHashTable weakObjectsHashTable];
+    }
+    SGTaurusVisualizerLayer *existing = objc_getAssociatedObject(view, &kVisualizerLayerKey);
+    if (existing && existing.superlayer == view.layer) {
+        existing.frame = view.bounds;
+        [sg_activeVisLayers addObject:existing];
+        return;
+    }
+    SGTaurusVisualizerLayer *layer = [SGTaurusVisualizerLayer layer];
+    layer.frame = view.bounds;
+    layer.contentsScale = UIScreen.mainScreen.scale;
+    [view.layer insertSublayer:layer atIndex:0];
+    objc_setAssociatedObject(view, &kVisualizerLayerKey, layer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [sg_activeVisLayers addObject:layer];
+}
+
+#pragma mark - Taurus Settings Page (New Main UI + Visualizer)
 
 @interface SGTaurusSettingsPage : SGModPage
 - (instancetype)initWithSections:(NSArray<SGModSection *> *)sections;
@@ -64,109 +480,111 @@ static UIColor *SGRainbowTextColor(CGFloat width, CGFloat height, double phase) 
 
 @implementation SGTaurusSettingsPage {
     UIView *_masthead;
-    UILabel *_mastheadTitle, *_mastheadByline, *_compactTitle;
+    UIView *_mastheadRule;
+    UILabel *_mastheadEyebrow, *_mastheadTitle, *_mastheadByline, *_mastheadMeta, *_compactTitle;
     BOOL _compactTitleVisible;
-    CADisplayLink *_rainbowLink;
-    CFTimeInterval _rainbowLast;
-    double _rainbowPhase;
 }
 
 - (instancetype)initWithSections:(NSArray<SGModSection *> *)sections {
-    return [super initWithTitle:@"taurus" intro:nil sections:sections footer:@"Contributor: @Pulse-Ice (EeveeImmersive)\nBug fixes: @darkit"];
+    return [super initWithTitle:@"taurus" intro:nil sections:sections footer:@"Taurus 2  ·  Built by the contributors"];
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    _masthead = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.tableView.bounds.size.width, 132)];
+    UIBarButtonItem *backBtn = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"chevron.left"]
+                                                                style:UIBarButtonItemStylePlain
+                                                               target:self action:@selector(sg_exitPage)];
+    backBtn.tintColor = UIColor.whiteColor;
+    self.navigationItem.leftBarButtonItem = backBtn;
+
+    _masthead = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.tableView.bounds.size.width, 166)];
     _masthead.backgroundColor = SGPageBackground();
+    _masthead.clipsToBounds = YES;
     _masthead.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+
+    _mastheadEyebrow = [UILabel new];
+    _mastheadEyebrow.text = @"TAURUS 2   /   CONTROL CENTER";
+    _mastheadEyebrow.font = [UIFont systemFontOfSize:10 weight:UIFontWeightSemibold];
+    _mastheadEyebrow.textColor = SGGreen();
+    _mastheadEyebrow.attributedText = [[NSAttributedString alloc] initWithString:_mastheadEyebrow.text
+        attributes:@{NSKernAttributeName:@1.15, NSForegroundColorAttributeName:SGGreen()}];
+
     _mastheadTitle = [UILabel new];
     _mastheadTitle.text = @"taurus";
-    _mastheadTitle.font = [UIFont systemFontOfSize:36 weight:UIFontWeightBold];
-    _mastheadTitle.textAlignment = NSTextAlignmentRight;
-    [_mastheadTitle sizeToFit];
-    _mastheadTitle.textColor = SGRainbowTextColor(_mastheadTitle.bounds.size.width, _mastheadTitle.bounds.size.height, 0);
+    _mastheadTitle.font = [UIFont systemFontOfSize:39 weight:UIFontWeightBold];
+    _mastheadTitle.textColor = UIColor.whiteColor;
+
     _mastheadByline = [UILabel new];
-    _mastheadByline.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
-    _mastheadByline.textColor = [UIColor colorWithWhite:1 alpha:0.72];
-    _mastheadByline.textAlignment = NSTextAlignmentRight;
-    [_masthead addSubview:_mastheadTitle];
-    [_masthead addSubview:_mastheadByline];
+    _mastheadByline.text = @"Make Spotify feel like yours.";
+    _mastheadByline.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    _mastheadByline.textColor = [UIColor colorWithWhite:1 alpha:0.68];
+
+    _mastheadMeta = [UILabel new];
+    _mastheadMeta.text = [NSString stringWithFormat:@"VERSION  %@", [NSString stringWithUTF8String:SG_VERSION]];
+    _mastheadMeta.font = [UIFont monospacedSystemFontOfSize:9 weight:UIFontWeightMedium];
+    _mastheadMeta.textColor = [UIColor colorWithWhite:1 alpha:0.42];
+    _mastheadMeta.textAlignment = NSTextAlignmentRight;
+
+    _mastheadRule = [UIView new];
+    _mastheadRule.backgroundColor = [UIColor colorWithWhite:1 alpha:0.10];
+    for (UIView *view in @[_mastheadEyebrow, _mastheadTitle, _mastheadByline, _mastheadMeta, _mastheadRule]) {
+        [_masthead addSubview:view];
+    }
+    sg_attachVisualizerToView(_masthead);
     self.tableView.tableHeaderView = _masthead;
 
     _compactTitle = [UILabel new];
     _compactTitle.text = @"taurus";
     _compactTitle.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
     [_compactTitle sizeToFit];
-    _compactTitle.textColor = SGRainbowTextColor(_compactTitle.bounds.size.width, _compactTitle.bounds.size.height, 0);
+    _compactTitle.textColor = UIColor.whiteColor;
     _compactTitle.alpha = 0;
     _compactTitle.isAccessibilityElement = YES;
     _compactTitle.accessibilityElementsHidden = YES;
     self.navigationItem.titleView = _compactTitle;
+
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sg_visualizerUpdated:)
+        name:SGVisDidChangeNotification object:nil];
 }
 
-- (void)viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
-    NSArray<NSString *> *bylines = @[
-        @"by natasha, samj, and arnaupq.", @"by natasha, arnaupq, and samj.",
-        @"by samj, natasha, and arnaupq.", @"by samj, arnaupq, and natasha.",
-        @"by arnaupq, natasha, and samj.", @"by arnaupq, samj, and natasha.",
-    ];
-    _mastheadByline.text = bylines[arc4random_uniform((uint32_t)bylines.count)];
-    [self startRainbow];
-}
-
-- (void)viewDidDisappear:(BOOL)animated {
-    [super viewDidDisappear:animated];
-    [self stopRainbow];
-}
-
-- (void)startRainbow {
-    if (_rainbowLink) return;
-    _rainbowLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(rainbowTick:)];
-    _rainbowLink.preferredFrameRateRange = CAFrameRateRangeMake(24, 30, 30);
-    [_rainbowLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-}
-
-- (void)stopRainbow {
-    [_rainbowLink invalidate];
-    _rainbowLink = nil;
-    _rainbowLast = 0;
-}
-
-- (void)rainbowTick:(CADisplayLink *)link {
-    CFTimeInterval step = _rainbowLast > 0 ? MIN(link.timestamp - _rainbowLast, 0.1) : 0;
-    _rainbowLast = link.timestamp;
-    _rainbowPhase += step / kRainbowSpinSeconds;
-    _rainbowPhase -= floor(_rainbowPhase);
-    [self applyRainbow];
-}
-
-- (void)applyRainbow {
-    CGSize compact = _compactTitle.bounds.size;
-    if (_compactTitleVisible) {
-        if (compact.width >= 1)
-            _compactTitle.textColor = SGRainbowTextColor(compact.width, compact.height, _rainbowPhase);
-        return;
+- (void)sg_exitPage {
+    if (self.navigationController && self.navigationController.viewControllers.firstObject != self) {
+        [self.navigationController popViewControllerAnimated:YES];
+    } else if (self.presentingViewController) {
+        [self dismissViewControllerAnimated:YES completion:nil];
     }
-    CGSize title = _mastheadTitle.bounds.size;
-    if (title.width >= 1)
-        _mastheadTitle.textColor = SGRainbowTextColor(title.width, title.height, _rainbowPhase);
+}
+
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
+- (void)sg_visualizerUpdated:(NSNotification *)note {
+    SGTaurusVisualizerLayer *layer = objc_getAssociatedObject(_masthead ?: self.view, &kVisualizerLayerKey);
+    if (layer) [layer syncPreferences];
 }
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGFloat width = self.tableView.bounds.size.width;
     if (width > 0) {
-        BOOL sizeChanged = _masthead.bounds.size.width != width || _masthead.bounds.size.height != 132;
-        _masthead.frame = CGRectMake(0, 0, width, 132);
+        CGFloat height = 166;
+        BOOL sizeChanged = _masthead.bounds.size.width != width || _masthead.bounds.size.height != height;
+        _masthead.frame = CGRectMake(0, 0, width, height);
         if (sizeChanged || self.tableView.tableHeaderView != _masthead) self.tableView.tableHeaderView = _masthead;
-        _masthead.backgroundColor = UIColor.blackColor;
-        _mastheadByline.textColor = UIColor.whiteColor;
-        CGSize title = _mastheadTitle.bounds.size;
-        _mastheadTitle.frame = CGRectMake(MAX(16, width - 16 - title.width), 24 + (48 - title.height) / 2, title.width, title.height);
-        _mastheadByline.frame = CGRectMake(16, 72, MAX(0, width - 32), 24);
+        _mastheadEyebrow.frame = CGRectMake(22, 22, width - 44, 15);
+        _mastheadTitle.frame = CGRectMake(20, 43, width - 40, 48);
+        _mastheadByline.frame = CGRectMake(22, 94, width - 44, 20);
+        _mastheadMeta.frame = CGRectMake(22, 133, width - 44, 13);
+        _mastheadRule.frame = CGRectMake(20, height - 1, width - 40, 1);
+        sg_attachVisualizerToView(_masthead);
+        SGTaurusVisualizerLayer *layer = objc_getAssociatedObject(_masthead, &kVisualizerLayerKey);
+        if (layer) {
+            layer.frame = _masthead.bounds;
+            layer.opacity = 0.52;
+        }
     }
+    updatePlanBadge(self.view);
     [self updateCompactTitleForScrollView:self.tableView];
 }
 
@@ -179,13 +597,8 @@ static UIColor *SGRainbowTextColor(CGFloat width, CGFloat height, double phase) 
     BOOL show = scrolled >= CGRectGetHeight(_masthead.bounds);
     if (show == _compactTitleVisible) return;
     _compactTitleVisible = show;
-    if (show) {
-        _compactTitle.accessibilityElementsHidden = NO;
-        [UIView animateWithDuration:0.18 animations:^{ self->_compactTitle.alpha = 1; }];
-    } else {
-        _compactTitle.accessibilityElementsHidden = YES;
-        [UIView animateWithDuration:0.18 animations:^{ self->_compactTitle.alpha = 0; }];
-    }
+    _compactTitle.accessibilityElementsHidden = !show;
+    [UIView animateWithDuration:0.18 animations:^{ self->_compactTitle.alpha = show ? 1 : 0; }];
 }
 
 @end
@@ -201,12 +614,206 @@ static UIViewController *miscSettingsPage(void) {
 }
 
 static UIViewController *modSettingsPage(void) {
-    // Opening the page is the only thing that asks; the cache keeps it to once every six hours.
     SGCheckForUpdate();
     NSMutableArray<SGModSection *> *sections = [NSMutableArray array];
-    SGModRow *signing = SGSigningWarningRow();
-    if (signing) signing.visible = ^BOOL { return !SGFlag(SGKeyHideSigningWarning, NO); };
-    NSMutableArray<SGModRow *> *topRows = [NSMutableArray array];
+
+    UIColor *purple = [UIColor colorWithRed:0.46 green:0.25 blue:0.95 alpha:1];
+    UIColor *blue = [UIColor colorWithRed:0.12 green:0.48 blue:0.96 alpha:1];
+    UIColor *orange = [UIColor colorWithRed:0.88 green:0.36 blue:0.10 alpha:1];
+    UIColor *red = [UIColor colorWithRed:0.86 green:0.16 blue:0.26 alpha:1];
+    UIColor *amber = [UIColor colorWithRed:0.74 green:0.45 blue:0.08 alpha:1];
+    UIColor *green = [UIColor colorWithRed:0.10 green:0.65 blue:0.32 alpha:1];
+    UIColor *teal = [UIColor colorWithRed:0.09 green:0.56 blue:0.62 alpha:1];
+    UIColor *magenta = [UIColor colorWithRed:0.76 green:0.16 blue:0.46 alpha:1];
+    UIColor *gold = [UIColor colorWithRed:0.72 green:0.52 blue:0.06 alpha:1];
+    UIColor *indigo = [UIColor colorWithRed:0.20 green:0.36 blue:0.92 alpha:1];
+    UIColor *brown = [UIColor colorWithRed:0.56 green:0.28 blue:0.10 alpha:1];
+
+    SGModRow *redesignedUI = SGOptionRow(@"Redesigned UI", nil, SGKeyRedesign);
+    redesignedUI.symbol = @"sparkles";
+    redesignedUI.glows = YES;
+    redesignedUI.color = purple;
+    redesignedUI.info = SGRedesignedUIInfo;
+    redesignedUI.changed = ^(BOOL on) {
+        SGSetRedesignedUI(on);
+    };
+
+    NSMutableArray<SGModRow *> *topUiRows = [NSMutableArray array];
+    if (SGRedesignAvailable()) {
+        [topUiRows addObject:redesignedUI];
+    }
+    [topUiRows addObjectsFromArray:@[
+        coloredPageRow(@"Appearance", @"paintpalette", purple, ^UIViewController *{ return SGAppearanceSettingsPage(); }),
+        coloredPageRow(@"Tab bar", @"dock.rectangle", blue, ^UIViewController *{ return SGNavbarPage(); }),
+    ]];
+    [sections addObject:SGNotedSection(@"INTERFACE", topUiRows, @"Changes apply after you restart Spotify.")];
+
+    SGModRow *visualizerStyle = coloredPageRow(@"Visualizer style", @"sparkles", teal, ^UIViewController *{
+        return [[SGVisualizerStylePickerController alloc] init];
+    });
+    visualizerStyle.value = ^NSString *{ return SGCurrentVisualizerStyle(); };
+    visualizerStyle.refreshOn = SGVisDidChangeNotification;
+
+    NSMutableArray<SGModRow *> *mainPages = [NSMutableArray arrayWithArray:@[
+        coloredPageRow(@"Home", @"house", orange, ^UIViewController *{ return SGHomeSettingsPage(); }),
+        coloredPageRow(@"Player", @"play.circle", red, ^UIViewController *{ return SGPlayerSettingsPage(); }),
+        visualizerStyle,
+        coloredPageRow(@"Lyrics", @"quote.bubble", amber, ^UIViewController *{ return SGLyricsSettingsPage(); }),
+    ]];
+    if (SGRedesignedUIStored()) {
+        [mainPages addObject:coloredPageRow(@"Albums", @"square.stack", green, ^UIViewController *{ return SGRAlbumSettingsPage(); })];
+        [mainPages addObject:coloredPageRow(@"Artists", @"person.2", teal, ^UIViewController *{ return SGRArtistSettingsPage(); })];
+    }
+    [sections addObject:SGSection(@"YOUR SPOTIFY", mainPages)];
+
+    SGModRow *downloads = coloredPageRow(@"Downloads", @"arrow.down.circle", orange, ^UIViewController *{ return SGDownloadsSettingsPage(); });
+    downloads.value = ^NSString *{ return SGDownloadsRowSummary(); };
+    downloads.refreshOn = SGDownloadsDidChangeNotification;
+
+    SGModRow *audioEffects = coloredPageRow(@"Audio effects", @"slider.vertical.3", red, ^UIViewController *{ return SGDSPSettingsPage(); });
+    audioEffects.value = ^NSString *{ return SGDSPSummary(); };
+
+    SGModRow *nova = coloredPageRow(@"NOVA AI DJ", @"sparkles", purple, ^UIViewController *{ return SGNOVAPage(); });
+    nova.value = ^NSString *{ return SGNOVASummary(); };
+
+    SGModRow *autoMix = coloredPageRow(@"AutoMix", @"waveform.path", magenta, ^UIViewController *{ return SGAutoMixSettingsPage(); });
+    autoMix.value = ^NSString *{ return SGFlag(SGKeyAutoMix, NO) ? SGAutoMixStatus() : @"Off"; };
+    autoMix.refreshOn = SGAutoMixStatusDidChangeNotification;
+
+    SGModRow *gameMode = coloredPageRow(@"Game Mode", @"gamecontroller.fill", teal, ^UIViewController *{ return SGGameModeSettingsPage(); });
+    gameMode.value = ^NSString *{ return SGGameModeSummary(); };
+    gameMode.refreshOn = SGGameModeDidChangeNotification;
+
+    SGModRow *titleColor = coloredPageRow(@"Player title color", @"textformat", purple, ^UIViewController *{ return SGPlayerTitleColorSettingsPage(); });
+    titleColor.value = ^NSString *{ return SGInt(SGKeyPlayerTitleColorMode, 0) == 1 ? @"Rainbow" : @"Custom color"; };
+    titleColor.refreshOn = SGPlayerTitleColorDidChangeNotification;
+
+    SGModRow *playlistMotion = coloredPageRow(@"Animated playlist cover", @"photo.artframe", purple, ^UIViewController *{ return SGPlaylistMotionSettingsPage(); });
+    playlistMotion.value = ^NSString *{ return SGPlaylistMotionEnabled() ? @"On" : @"Off"; };
+    playlistMotion.refreshOn = SGPlaylistMotionDidChangeNotification;
+
+    SGModRow *airPlay = coloredPageRow(@"TV / AirPlay", @"airplayvideo", teal, ^UIViewController *{ return SGAirPlaySettingsPage(); });
+    airPlay.value = ^NSString *{ return SGAirPlayOutputActive() ? @"Connected" : @"Settings"; };
+    airPlay.refreshOn = SGAirPlayRouteDidChangeNotification;
+
+    SGModRow *carPlay = coloredPageRow(@"CarPlay Support", @"carplay", teal, ^UIViewController *{ return SGCarPlaySettingsPage(); });
+    carPlay.value = ^NSString *{ return SGCarPlayOutputActive() ? @"Connected" : @"Settings"; };
+    carPlay.refreshOn = SGAirPlayRouteDidChangeNotification;
+
+    SGModRow *flashlightSync = coloredPageRow(
+        @"Flashlight Sync",
+        @"flashlight.on.fill",
+        gold,
+        ^UIViewController *{
+            return SGFlashlightSyncSettingsPage();
+        }
+    );
+    flashlightSync.value = ^NSString *{
+        return SGFlashlightSyncSummary();
+    };
+    flashlightSync.refreshOn = SGFlashlightSyncDidChangeNotification;
+
+    SGModRow *losslessSoulseek = coloredPageRow(@"Lossless Audio", @"waveform.path.ecg", indigo, ^UIViewController *{ return SGLosslessSoulseekPage(); });
+    losslessSoulseek.value = ^NSString *{ return [[SGLosslessSoulseekManager sharedManager] menuSummaryText]; };
+    losslessSoulseek.refreshOn = SGLosslessSoulseekDidUpdateNotification;
+
+    SGModRow *ambient = coloredPageRow(@"Ambient", @"sparkles.tv", purple, ^UIViewController *{
+        return [[SGModPage alloc] initWithTitle:@"Ambient" intro:nil sections:@[] footer:nil];
+    });
+
+    NSMutableArray<SGModRow *> *mediaRows = [NSMutableArray arrayWithArray:@[
+        downloads,
+        audioEffects,
+        nova,
+        autoMix,
+        gameMode,
+        titleColor,
+        playlistMotion,
+        airPlay,
+        carPlay,
+        flashlightSync,
+    ]];
+    if (@available(iOS 17.0, *)) {
+        SGModRow *liveActivity = coloredPageRow(@"Live Activity", @"platter.filled.top.iphone", gold, ^UIViewController *{ return SGLiveActivitySettingsPage(); });
+        liveActivity.value = ^NSString *{ return SGLiveActivitySummary(); };
+        [mediaRows addObject:liveActivity];
+    }
+    [mediaRows addObjectsFromArray:@[
+        coloredPageRow(@"AirPods gestures", @"airpods.pro", teal, ^UIViewController *{ return SGHeadGesturesSettingsPage(); }),
+        coloredPageRow(@"Listening stats", @"chart.bar", indigo, ^UIViewController *{ return SGListeningStatsPage(); }),
+    ]];
+    if (SGRedesignedUIStored()) {
+        SGModRow *karaoke = coloredPageRow(@"Karaoke", @"music.mic", purple, ^UIViewController *{ return SGRKaraokeSettingsPage(); });
+        karaoke.value = ^NSString *{ return SGRKaraokeSummary(); };
+        karaoke.refreshOn = SGSingModelDidChangeNotification;
+        [mediaRows addObject:karaoke];
+    }
+    [mediaRows addObject:ambient];
+    [mediaRows addObject:losslessSoulseek];
+    [sections addObject:SGSection(@"PLAYBACK & AUDIO", mediaRows)];
+
+    [sections addObject:SGSection(@"DEVICE", @[
+        coloredPageRow(@"Lock screen", @"lock.iphone", blue, ^UIViewController *{ return SGLockScreenSettingsPage(); }),
+        coloredPageRow(@"Vibrations", @"iphone.radiowaves.left.and.right", green, ^UIViewController *{ return SGVibrationsSettingsPage(); }),
+        coloredPageRow(@"Privacy & clutter", @"hand.raised", blue, ^UIViewController *{ return SGAdsSettingsPage(); }),
+    ])];
+
+    [sections addObject:SGSection(@"ADVANCED", @[
+        coloredPageRow(@"Labs", @"testtube.2", green, ^UIViewController *{ return SGLabsPage(); }),
+        coloredPageRow(@"All flags", @"flag", brown, ^UIViewController *{ return SGAllFlagsPage(); }),
+        coloredPageRow(@"Misc", @"ellipsis.circle", teal, ^UIViewController *{ return miscSettingsPage(); }),
+    ])];
+
+    SGModRow *copyDiagnostics = SGActionRow(
+        @"Copy Diagnostics Log",
+        @"Copy Taurus diagnostic output to your clipboard",
+        ^{
+            NSString *contents = SGLogContents();
+
+            UIPasteboard.generalPasteboard.string =
+                contents ?: @"No diagnostics available.";
+
+            UIViewController *host = SGTopController();
+
+            UIAlertController *alert =
+                [UIAlertController
+                    alertControllerWithTitle:@"Diagnostics Copied"
+                    message:@"The Taurus diagnostic log has been copied. Paste it into your ChatGPT conversation."
+                    preferredStyle:UIAlertControllerStyleAlert];
+
+            [alert addAction:
+                [UIAlertAction actionWithTitle:@"OK"
+                                        style:UIAlertActionStyleDefault
+                                      handler:nil]];
+
+            if (host) {
+                [host presentViewController:alert
+                                     animated:YES
+                                   completion:nil];
+            }
+        }
+    );
+
+    copyDiagnostics.symbol = @"doc.on.doc";
+    copyDiagnostics.color = blue;
+
+    [sections addObject:SGSection(@"Diagnostics", @[copyDiagnostics])];
+
+    NSMutableArray<SGModRow *> *bottomRows = [NSMutableArray array];
+    SGModRow *tutorial = SGActionRow(
+        @"Replay Taurus tutorial",
+        @"Take a quick tour of Taurus features",
+        ^{
+            [TaurusOnboarding showReplay];
+        }
+    );
+    tutorial.symbol = @"sparkles";
+    tutorial.color = [UIColor colorWithRed:0.55
+                                     green:0.68
+                                      blue:0.90
+                                     alpha:1];
+    [bottomRows addObject:tutorial];
+
     SGModRow *update = SGActionRow(@"Taurus update available", @"Tap to view the latest release", ^{
         NSString *url = SGUpdateNewestRelease().url;
         if (url.length) SGOpenURL(url);
@@ -215,69 +822,25 @@ static UIViewController *modSettingsPage(void) {
     update.color = SGGreen();
     update.visible = ^BOOL { return SGUpdateVersion() != nil; };
     update.refreshOn = SGUpdateCheckedNotification;
-    [topRows addObject:update];
+    [bottomRows addObject:update];
+
     SGModRow *discord = SGLinkRow(@"Join the Discord", @"Release pings, help and previews", SGDiscordURL);
     discord.image = SGDiscordIcon();
     discord.color = SGDiscordColor();
     discord.visible = ^BOOL { return !SGFlag(SGKeyHideDiscordBanner, NO); };
-    [topRows addObject:discord];
-    if (signing) [topRows addObject:signing];
-    [sections addObject:SGSection(nil, topRows)];
-    SGModRow *mod = pageRow(@"Mod", @"info.circle", ^UIViewController *{ return SGAboutPage(); });
+    [bottomRows addObject:discord];
+
+    SGModRow *mod = coloredPageRow(@"Mod", @"info.circle", blue, ^UIViewController *{ return SGAboutPage(); });
     mod.value = ^NSString *{ return @(SG_VERSION); };
-    // The audio effects work on the sound, so both looks have them, with what they are doing beside the chevron.
-    SGModRow *audioEffects = pageRow(@"Audio effects", @"slider.vertical.3", ^UIViewController *{ return SGDSPSettingsPage(); });
-    audioEffects.value = ^NSString *{ return SGDSPSummary(); };
-    SGModRow *downloads = pageRow(@"Downloads", @"arrow.down.circle", ^UIViewController *{ return SGDownloadsSettingsPage(); });
-    downloads.value = ^NSString *{ return SGDownloadsRowSummary(); };
-    downloads.refreshOn = SGDownloadsDidChangeNotification;
-    SGModRow *autoMix = pageRow(@"AutoMix", @"waveform.path", ^UIViewController *{ return SGAutoMixSettingsPage(); });
-    autoMix.value = ^NSString *{ return SGFlag(SGKeyAutoMix, NO) ? SGAutoMixStatus() : @"Off"; };
-    autoMix.refreshOn = SGAutoMixStatusDidChangeNotification;
-    NSMutableArray<SGModRow *> *parts = [NSMutableArray arrayWithArray:@[
-        pageRow(@"Appearance", @"paintpalette", ^UIViewController *{ return SGAppearanceSettingsPage(); }),
-        pageRow(@"Navbar", @"dock.rectangle", ^UIViewController *{ return SGNavbarPage(); }),
-        pageRow(@"Player", @"play.circle", ^UIViewController *{ return SGPlayerSettingsPage(); }),
-        pageRow(@"Lyrics", @"quote.bubble", ^UIViewController *{ return SGLyricsSettingsPage(); }),
-        downloads,
-        pageRow(@"Lock Screen", @"lock.iphone", ^UIViewController *{ return SGLockScreenSettingsPage(); }),
-        audioEffects,
-        autoMix,
-        pageRow(@"Vibrations", @"iphone.radiowaves.left.and.right", ^UIViewController *{ return SGVibrationsSettingsPage(); }),
-    ]];
-    if (@available(iOS 17.0, *)) {
-        SGModRow *liveActivity = pageRow(@"Live Activity", @"platter.filled.top.iphone", ^UIViewController *{ return SGLiveActivitySettingsPage(); });
-        liveActivity.value = ^NSString *{ return SGLiveActivitySummary(); };
-        [parts addObject:liveActivity];
+    [bottomRows addObject:mod];
+
+    SGModRow *signing = SGSigningWarningRow();
+    if (signing) {
+        signing.visible = ^BOOL { return !SGFlag(SGKeyHideSigningWarning, NO); };
+        [bottomRows addObject:signing];
     }
-    [parts addObjectsFromArray:@[
-        pageRow(@"AirPods gestures", @"airpods.pro", ^UIViewController *{ return SGHeadGesturesSettingsPage(); }),
-        pageRow(@"Listening stats", @"chart.bar", ^UIViewController *{ return SGListeningStatsPage(); }),
-    ]];
-    if (SGRedesignedUIStored()) {
-        [parts addObject:pageRow(@"Albums", @"square.stack", ^UIViewController *{ return SGRAlbumSettingsPage(); })];
-        [parts addObject:pageRow(@"Artists", @"person.2", ^UIViewController *{ return SGRArtistSettingsPage(); })];
-    }
-    else [parts addObject:pageRow(@"Home & Library", @"house", ^UIViewController *{ return SGHomeSettingsPage(); })];
-    [parts addObject:pageRow(@"Misc", @"ellipsis.circle", ^UIViewController *{ return miscSettingsPage(); })];
-    // Sing's microphone is the redesigned player's, so Karaoke is the redesign's; its row follows a download.
-    if (SGRedesignedUIStored()) {
-        SGModRow *karaoke = pageRow(@"Karaoke", @"music.mic", ^UIViewController *{ return SGRKaraokeSettingsPage(); });
-        karaoke.value = ^NSString *{ return SGRKaraokeSummary(); };
-        karaoke.refreshOn = SGSingModelDidChangeNotification;
-        [sections addObject:SGSection(nil, @[karaoke])];
-    }
-    [sections addObjectsFromArray:@[
-        SGSection(nil, parts),
-        SGSection(nil, @[
-            pageRow(@"Premium, ads & privacy", @"crown", ^UIViewController *{ return SGAdsSettingsPage(); }),
-            pageRow(@"Labs", @"testtube.2", ^UIViewController *{ return SGLabsPage(); }),
-        ]),
-        SGSection(nil, @[
-            pageRow(@"All flags", @"flag", ^UIViewController *{ return SGAllFlagsPage(); }),
-            mod,
-        ]),
-    ]];
+    [sections addObject:SGSection(@"TAURUS", bottomRows)];
+
     return [[SGTaurusSettingsPage alloc] initWithSections:sections];
 }
 
@@ -343,10 +906,8 @@ static UINavigationController *navigationIn(UIViewController *page) {
     }
     SGShowPage(owner, modSettingsPage());
 }
-
 @end
 
-// The tab bar's controller holds no stack itself; the selected tab's sits among its parent's children.
 void SGOpenModSettings(UIView *source) {
     UIViewController *owner = nil;
     for (UIResponder *r = source; r && !owner; r = r.nextResponder) {
@@ -358,18 +919,51 @@ void SGOpenModSettings(UIView *source) {
 }
 
 static void placeRow(UICollectionView *list, SGModSettingsRow *row) {
-    SGAdoptFonts(list, row);
-    CGFloat bottom = list.contentSize.height;
-    row.hidden = !row.drawer && bottom <= 0;
-    row.frame = CGRectMake(0, row.drawer ? -kRowHeight : bottom, list.bounds.size.width, kRowHeight);
+    if (!list || !row) return;
 
-    UIEdgeInsets inset = list.contentInset;
-    NSValue *applied = objc_getAssociatedObject(list, &kInsetKey);
-    if (applied && UIEdgeInsetsEqualToEdgeInsets(inset, applied.UIEdgeInsetsValue)) return;
-    if (row.drawer) inset.top += kRowHeight;
-    else inset.bottom += kRowHeight;
-    objc_setAssociatedObject(list, &kInsetKey, [NSValue valueWithUIEdgeInsets:inset], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    list.contentInset = inset;
+    SGAdoptFonts(list, row);
+
+    CGFloat bottom = MAX(
+        list.contentSize.height,
+        list.collectionViewLayout.collectionViewContentSize.height
+    );
+
+    row.hidden = !row.drawer && bottom <= 0;
+
+    row.frame = CGRectMake(
+        0,
+        row.drawer ? -kRowHeight : bottom,
+        list.bounds.size.width,
+        kRowHeight
+    );
+
+    [list bringSubviewToFront:row];
+
+    NSValue *baseValue =
+        objc_getAssociatedObject(list, &kInsetKey);
+
+    if (!baseValue) {
+        baseValue = [NSValue valueWithUIEdgeInsets:list.contentInset];
+
+        objc_setAssociatedObject(
+            list,
+            &kInsetKey,
+            baseValue,
+            OBJC_ASSOCIATION_RETAIN_NONATOMIC
+        );
+    }
+
+    UIEdgeInsets target = baseValue.UIEdgeInsetsValue;
+
+    if (row.drawer) {
+        target.top += kRowHeight;
+    } else {
+        target.bottom += kRowHeight;
+    }
+
+    if (!UIEdgeInsetsEqualToEdgeInsets(list.contentInset, target)) {
+        list.contentInset = target;
+    }
 }
 
 static SGModSettingsRow *ensureDrawerRow(UICollectionView *list) {
@@ -377,9 +971,16 @@ static SGModSettingsRow *ensureDrawerRow(UICollectionView *list) {
     if (!row) {
         row = [[SGModSettingsRow alloc] initWithFrame:CGRectZero];
         row.drawer = YES;
-        objc_setAssociatedObject(list, &kRowKey, row, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(
+            list,
+            &kRowKey,
+            row,
+            OBJC_ASSOCIATION_RETAIN_NONATOMIC
+        );
     }
-    if (row.superview != list) [list addSubview:row];
+    if (row.superview != list) {
+        [list addSubview:row];
+    }
     return row;
 }
 
@@ -392,6 +993,22 @@ static UIViewController *settingsListIn(UIViewController *page, Class kind) {
     return nil;
 }
 
+static void SGFindSettingsCollections(
+    UIView *view,
+    NSMutableArray<UICollectionView *> *results
+) {
+    if (!view) return;
+
+    if ([view isKindOfClass:UICollectionView.class]) {
+        [results addObject:(UICollectionView *)view];
+        return;
+    }
+
+    for (UIView *child in view.subviews) {
+        SGFindSettingsCollections(child, results);
+    }
+}
+
 static BOOL isSettingsRoot(UIViewController *list) {
     for (UIViewController *page in list.navigationController.viewControllers) {
         UIViewController *found = settingsListIn(page, list.class);
@@ -401,138 +1018,114 @@ static BOOL isSettingsRoot(UIViewController *list) {
 }
 
 %hook _TtC21Settings_PlatformImpl26SettingsListViewController
+
 - (void)viewDidLayoutSubviews {
     %orig;
-    BOOL root = isSettingsRoot((UIViewController *)self);
-    for (UIView *sub in ((UIViewController *)self).view.subviews) {
-        if (![sub isKindOfClass:UICollectionView.class]) continue;
-        SGModSettingsRow *row = objc_getAssociatedObject(sub, &kRowKey);
+
+    UIViewController *controller = (UIViewController *)self;
+    BOOL root = isSettingsRoot(controller);
+
+    NSMutableArray<UICollectionView *> *collections =
+        [NSMutableArray array];
+
+    SGFindSettingsCollections(controller.view, collections);
+
+    for (UICollectionView *list in collections) {
+        updatePlanBadge(list);
+
+        SGModSettingsRow *row =
+            objc_getAssociatedObject(list, &kRowKey);
+
         if (!root) {
             [row removeFromSuperview];
-            objc_setAssociatedObject(sub, &kRowKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+            objc_setAssociatedObject(
+                list,
+                &kRowKey,
+                nil,
+                OBJC_ASSOCIATION_RETAIN_NONATOMIC
+            );
+
+            objc_setAssociatedObject(
+                list,
+                &kInsetKey,
+                nil,
+                OBJC_ASSOCIATION_RETAIN_NONATOMIC
+            );
+
             continue;
         }
-        if (row) continue;
-        row = [[SGModSettingsRow alloc] initWithFrame:CGRectZero];
-        objc_setAssociatedObject(sub, &kRowKey, row, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [sub addSubview:row];
+
+        if (!row) {
+            row = [[SGModSettingsRow alloc] initWithFrame:CGRectZero];
+
+            objc_setAssociatedObject(
+                list,
+                &kRowKey,
+                row,
+                OBJC_ASSOCIATION_RETAIN_NONATOMIC
+            );
+        }
+
+        if (row.superview != list) {
+            [list addSubview:row];
+        }
+
+        placeRow(list, row);
     }
 }
+
 %end
 
-static UIColor *planBadgeColor(void) {
-    if (!SGRedesignedUI()) return SGGreen();
-    NSInteger rgb = SGInt(@"spotifyglass.redesign.accent", 0x37F200);
-    if (rgb < 0 || rgb > 0xFFFFFF) return SGGreen();
-    return [UIColor colorWithRed:((rgb >> 16) & 0xFF) / 255.0
-                           green:((rgb >> 8) & 0xFF) / 255.0
-                            blue:(rgb & 0xFF) / 255.0 alpha:1];
-}
-
-static __weak UIView *sg_drawerRoot;
-static char kPlanBadgeLabelKey;
-
-static NSString *sidebarBadgeText(void) {
-    NSString *text = [NSUserDefaults.standardUserDefaults stringForKey:SGKeySidebarBadgeText];
-    return text.length ? text : @"Taurus";
-}
-
-static BOOL isSidebarBadgeText(NSString *text) {
-    return [text isEqualToString:@"Spotify Free"] || [text isEqualToString:@"Taurine"]
-        || [text isEqualToString:@"Taurus"] || [text isEqualToString:sidebarBadgeText()];
-}
-
-static BOOL isDrawerBadgeLabel(UILabel *label) {
-    for (UIView *view = label; view; view = view.superview) {
-        if (view == sg_drawerRoot ||
-            [NSStringFromClass(view.class) containsString:@"SideDrawerListCollectionView"]) return YES;
-    }
-    return NO;
-}
-
-static BOOL isPlanBadgeLabel(UILabel *label) {
-    return objc_getAssociatedObject(label, &kPlanBadgeLabelKey) != nil || isSidebarBadgeText(label.text);
-}
-
-static void stylePlanBadgeLabel(UILabel *label) {
-    UIColor *color = planBadgeColor();
-    CGFloat red = 0, green = 0, blue = 0, alpha = 0;
-    [color getRed:&red green:&green blue:&blue alpha:&alpha];
-    NSString *text = sidebarBadgeText();
-    if (![label.text isEqualToString:text]) label.text = text;
-    label.textColor = (0.2126 * red + 0.7152 * green + 0.0722 * blue) > 0.55 ? UIColor.blackColor : UIColor.whiteColor;
-    label.backgroundColor = color;
-    label.layer.backgroundColor = color.CGColor;
-    label.layer.cornerRadius = MIN(8, CGRectGetHeight(label.bounds) / 2);
-    label.clipsToBounds = YES;
-    objc_setAssociatedObject(label, &kPlanBadgeLabelKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-
-    CGRect labelBounds = label.bounds;
-    for (UIView *badge = label.superview; badge && badge != sg_drawerRoot; badge = badge.superview) {
-        CGRect labelFrame = [label convertRect:labelBounds toView:badge];
-        if (badge.bounds.size.width > CGRectGetWidth(labelFrame) + 80 ||
-            badge.bounds.size.height > CGRectGetHeight(labelFrame) + 32) break;
-        badge.backgroundColor = color;
-        badge.layer.backgroundColor = color.CGColor;
-        badge.layer.cornerRadius = MIN(8, CGRectGetHeight(badge.bounds) / 2);
-        badge.layer.masksToBounds = YES;
-    }
-}
-
-static void updatePlanBadge(UIView *root) {
-    SGForEachView(root, ^(UIView *view) {
-        if (![view isKindOfClass:UILabel.class]) return;
-        UILabel *label = (UILabel *)view;
-        if (!isPlanBadgeLabel(label)) return;
-        stylePlanBadgeLabel(label);
-    });
-}
-
-%hook UILabel
-- (void)setText:(NSString *)text {
-    %orig;
-    if (![text isEqualToString:@"Spotify Free"] && ![text isEqualToString:@"Taurine"] &&
-        ![text isEqualToString:@"Taurus"]) return;
-    if (!isDrawerBadgeLabel(self)) return;
-    stylePlanBadgeLabel(self);
-}
-%end
-
-// Keep the drawer's plan badge and the Taurus settings row current as Spotify rebuilds its view.
 %hook _TtC23SideDrawer_ListPageImpl18ListViewController
 - (void)viewDidLayoutSubviews {
     %orig;
     sg_drawerRoot = ((UIViewController *)self).view;
     updatePlanBadge(sg_drawerRoot);
     SGForEachView(sg_drawerRoot, ^(UIView *view) {
-        if (![view isKindOfClass:UICollectionView.class] ||
-            ![NSStringFromClass(view.class) containsString:@"SideDrawerListCollectionView"]) return;
+        if (![view isKindOfClass:UICollectionView.class]) return;
+        if (![NSStringFromClass(view.class)
+              containsString:@"SideDrawerListCollectionView"]) {
+            return;
+        }
         ensureDrawerRow((UICollectionView *)view);
     });
 }
 %end
 
-// The lists lay out after their controllers and again whenever their content changes.
 %hook UICollectionView
 - (void)layoutSubviews {
     %orig;
-    SGModSettingsRow *row = objc_getAssociatedObject(self, &kRowKey);
-    BOOL drawerList = [NSStringFromClass(self.class) containsString:@"SideDrawerListCollectionView"];
-    if (drawerList) updatePlanBadge(self);
-    if (!row && drawerList)
+    SGModSettingsRow *row =
+        objc_getAssociatedObject(self, &kRowKey);
+    BOOL drawerList =
+        [NSStringFromClass(self.class)
+         containsString:@"SideDrawerListCollectionView"];
+    if (drawerList) {
+        updatePlanBadge(self);
+    }
+    if (!row && drawerList) {
         row = ensureDrawerRow(self);
-    if (row && row.superview != self) [self addSubview:row];
-    if (row) placeRow(self, row);
+    }
+    if (row && row.superview != self) {
+        [self addSubview:row];
+    }
+    if (row) {
+        placeRow(self, row);
+    }
+}
+%end
+
+%hook UIViewController
+- (void)viewDidLayoutSubviews {
+    %orig;
+    UIView *v = self.viewIfLoaded;
+    if (v) {
+        updatePlanBadge(v);
+    }
 }
 %end
 
 %ctor {
     %init;
-    [NSNotificationCenter.defaultCenter addObserverForName:SGSidebarBadgeTextDidChangeNotification object:nil queue:NSOperationQueue.mainQueue
-                                                usingBlock:^(NSNotification *note) {
-        if (sg_drawerRoot) updatePlanBadge(sg_drawerRoot);
-    }];
-    SGRequireClasses(@[@"_TtC21Settings_PlatformImpl26SettingsListViewController", @"_TtC23SideDrawer_ListPageImpl18ListViewController"]);
-    SGRegisterPages();
-    SGCheckSigningOnce();
 }

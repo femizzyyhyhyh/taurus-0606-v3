@@ -9,14 +9,16 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME := spotifyglass
 
-spotifyglass_FILES := $(shell find Sources -name '*.m' -o -name '*.x' -o -name '*.swift' | sort)
-spotifyglass_CFLAGS := -fobjc-arc -ISources -DSG_VERSION=\"$(SG_VERSION)\"
-spotifyglass_FRAMEWORKS := UIKit QuartzCore UniformTypeIdentifiers MediaPlayer CoreImage AudioToolbox AVFoundation CoreVideo ImageIO CoreHaptics Accelerate Network CoreML CoreMotion CoreText NaturalLanguage
+spotifyglass_FILES := $(shell find Sources -name '*.m' -o -name '*.mm' -o -name '*.x' -o -name '*.swift' | sort)
+spotifyglass_CFLAGS := -fobjc-arc -ISources -I../vendor/nova/include -DSG_VERSION=\"$(SG_VERSION)\"
+spotifyglass_FRAMEWORKS := Foundation UIKit QuartzCore UniformTypeIdentifiers MediaPlayer CoreImage AudioToolbox AVFoundation CoreVideo ImageIO CoreHaptics Accelerate Network CoreML CoreMotion CoreText NaturalLanguage Metal MetalKit MetalPerformanceShaders
 
 spotifyglass_LOGOS_DEFAULT_GENERATOR := internal
 
 SG_AUDIO := ../vendor/audio
 spotifyglass_OBJ_FILES := $(SG_AUDIO)/build/ios/libsgaudio.a
+spotifyglass_OBJ_FILES += ../vendor/nova/libnova.a
+spotifyglass_LDFLAGS += -lc++ -lz
 Sources/Shared/AudioEffects/SGDSPCrossfeed.m_CFLAGS := -isystem $(SG_AUDIO)/libbs2b
 Sources/Shared/AudioEffects/SGDSPLiveprog.m_CFLAGS := -isystem $(SG_AUDIO)/wdl/eel2
 

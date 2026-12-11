@@ -247,6 +247,8 @@ static SGRPlayerCoverWatcher *sg_coverWatcher;
         // The header, slider and sheets the trees were recorded with (trees/clean/player/01.txt:122
         // id=Context menu, :216 SPTNowPlayingSliderV2).
         @"ios-feature-nowplaying.new_redesign_header_with_context_menu_enabled": @YES,
+        // Keep the expanded mini-player title and artist on separate lines.
+        @"ios-feature-nowplayingbar.two_lines_information_unit": @YES,
         @"ios-feature-encoreexperiments.new_npv_slider_enabled": @YES,
         @"ios-feature-nowplaying.bottom_sheet_queue_enabled": @YES,
         @"ios-feature-nowplaying-elements.enable_connect_bottom_sheet": @YES,

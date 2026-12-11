@@ -2,6 +2,7 @@
 #import "Navbar.h"
 #import "Headers/SPTEncoreIconView.h"
 #import "Shared/Navigation/Links.h"
+#import "Shared/Navigation/NewReleases.h"
 #import <objc/message.h>
 
 static const CGFloat kIconSize = 24;
@@ -99,6 +100,10 @@ static UIView *iconView(NSString *name) {
 
 // Through the app's own link dispatcher (Shared/Navigation/Links.h).
 - (void)open {
+    if ([self.uri isEqualToString:@"spotify:new-releases"] || [self.uri isEqualToString:@"taurus:new-releases"]) {
+        SGOpenNewReleasesTab();
+        return;
+    }
     NSURL *url = self.uri.length ? [NSURL URLWithString:self.uri] : nil;
     if (!SGOpenSpotifyURI(url)) SGLog(@"navbar: cannot open %@, dispatcher %@", self.uri, SGLinkDispatcher());
 }

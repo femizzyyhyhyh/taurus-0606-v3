@@ -9,6 +9,8 @@
 // thread only, one thread at a time: it allocates nothing and takes no lock. SGRSpectrumRead from any thread.
 // What it reads can mix two analyses, a band from each, which nothing drawn can show.
 #import <stdint.h>
+#include <stdbool.h>
+#import <AudioToolbox/AudioToolbox.h>
 
 enum { SGRSpectrumBands = 24 };
 // What a band reads with nothing in it, and the least SGRSpectrumRead hands out.
@@ -22,3 +24,8 @@ void SGRSpectrumFeed(const float *samples, uint32_t count, double sampleRate);
 // The last levels into `levels`, low band first; answers how many analyses there have been, so a caller can
 // tell when nothing new came (paused, or the tap never ran).
 uint64_t SGRSpectrumRead(float levels[SGRSpectrumBands]);
+
+// Enables the render-thread analyzer only while a visualizer is actively reading.
+void SGRSpectrumSetEnabled(bool enabled);
+// Feeds post-processing output from the audio pipeline. Supports mono/stereo float PCM.
+void SGRSpectrumFeedAudioBufferList(const AudioBufferList *data, uint32_t frames, const AudioStreamBasicDescription *format);

@@ -1,5 +1,6 @@
 #import "Core/SGCore.h"
 #import "SGRAccent.h"
+#import "Core/SGUIMode.h"
 #import "Settings/SGPageStyle.h"
 
 static const uint32_t kGreens[] = {0x1ED760, 0x1DB954};
@@ -10,6 +11,7 @@ static NSInteger sg_accent = -1;   // 0xRRGGBB once chosen, read at launch
 static const NSInteger kDefaultAccent = 0x37F200;
 
 static NSInteger chosen(void) {
+    if (SGAppearanceModeStored() == SGAppearanceModeAppleMusic) return 0xFA243C;
     NSInteger rgb = SGInt(SGRKeyAccent, kDefaultAccent);
     return rgb >= 0 && rgb <= 0xFFFFFF ? rgb : -1;
 }
@@ -29,6 +31,7 @@ UIColor *SGRAccentColor(void) {
 }
 
 NSString *SGRAccentLabel(void) {
+    if (SGAppearanceModeStored() == SGAppearanceModeAppleMusic) return @"Apple Music red";
     NSInteger rgb = chosen();
     return rgb < 0 ? @"Spotify green" : [NSString stringWithFormat:@"#%06lX", (long)rgb];
 }

@@ -1,6 +1,8 @@
 #import "Core/SGCore.h"
 #import "Playlist.h"
 
+static const CGFloat kCurationScrollHideThreshold = 24.0;
+
 @interface NSObject (SGPlaylistHeader)
 - (NSLayoutConstraint *)headerViewHeightConstraint;
 - (NSLayoutConstraint *)layoutGuideHeightConstraint;
@@ -21,6 +23,27 @@ static UIView *identNamed(UIView *root, NSString *ident) {
         if (!found && [v.accessibilityIdentifier hasPrefix:ident]) found = v;
     });
     return found;
+}
+
+static UICollectionView *enclosingCollectionView(UIView *view) {
+    for (UIView *v = view.superview; v; v = v.superview) {
+        if ([v isKindOfClass:UICollectionView.class]) return (UICollectionView *)v;
+    }
+    return nil;
+}
+
+static BOOL isScrolledDownInPlaylist(UIView *view) {
+    UICollectionView *cv = enclosingCollectionView(view);
+    if (!cv) return NO;
+    CGFloat offsetY = cv.contentOffset.y + cv.adjustedContentInset.top;
+    return offsetY > kCurationScrollHideThreshold;
+}
+
+static void setRowHidden(UIView *view, BOOL hidden) {
+    if (!view) return;
+    view.hidden = hidden;
+    view.alpha = hidden ? 0.0 : 1.0;
+    view.userInteractionEnabled = !hidden;
 }
 
 // Only ever hides. A switch turned off again shows after Spotify restarts, like every other one.
@@ -60,7 +83,9 @@ static void applyActions(UIView *row) {
         {@"Components.UI.ShareButton", SGHidePlaylistShare},
         {@"Components.UI.ContextMenuButton", SGHidePlaylistMore},
     };
+    BOOL scrolled = isScrolledDownInPlaylist(row);
     for (UIView *action in row.subviews) {
+        setRowHidden(action, scrolled);
         for (size_t i = 0; i < sizeof(buttons) / sizeof(buttons[0]); i++) {
             if (identNamed(action, buttons[i].ident)) hide(action, buttons[i].key);
         }
@@ -182,13 +207,25 @@ static void applyBackdrop(UIView *layout) {
 %end
 
 %hook _TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell
+- (void)layoutSubviews {
+    %orig;
+    UIView *cell = (UIView *)self;
+    if (!identNamed(cell, @"PlaylistCuration.Row.CurationActionsToolbar")) return;
+    BOOL shouldHide = SGHidden(SGHidePlaylistPills) || isScrolledDownInPlaylist(cell);
+    setRowHidden(cell, shouldHide);
+    cell.clipsToBounds = shouldHide;
+}
+
 - (UICollectionViewLayoutAttributes *)preferredLayoutAttributesFittingAttributes:(UICollectionViewLayoutAttributes *)attributes {
     UICollectionViewLayoutAttributes *result = %orig;
-    if (!SGHidden(SGHidePlaylistPills) || !identNamed((UIView *)self, @"PlaylistCuration.Row.CurationActionsToolbar")) return result;
-    result.size = CGSizeMake(result.size.width, 0);
-    ((UIView *)self).clipsToBounds = YES;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ SGLog(@"playlist pills: asked for a height, answered 0"); });
+    UIView *cell = (UIView *)self;
+    if (!identNamed(cell, @"PlaylistCuration.Row.CurationActionsToolbar")) return result;
+    BOOL shouldHide = SGHidden(SGHidePlaylistPills) || isScrolledDownInPlaylist(cell);
+    setRowHidden(cell, shouldHide);
+    cell.clipsToBounds = shouldHide;
+    if (shouldHide) {
+        result.size = CGSizeMake(result.size.width, 0);
+    }
     return result;
 }
 %end

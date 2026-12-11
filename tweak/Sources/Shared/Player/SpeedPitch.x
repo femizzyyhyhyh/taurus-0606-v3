@@ -46,6 +46,18 @@ static void storeFloat(atomic_uint *slot, float value) {
 
 #pragma mark - the render thread: the chain
 
+static void zeroBufferList(AudioBufferList *data, UInt32 frames) {
+    if (!data) return;
+    for (UInt32 b = 0; b < data->mNumberBuffers; b++) {
+        if (!data->mBuffers[b].mData) continue;
+        size_t bytes = data->mBuffers[b].mDataByteSize;
+        if (frames > 0 && bytes > frames * sizeof(float)) {
+            bytes = frames * sizeof(float);
+        }
+        if (bytes > 0) memset(data->mBuffers[b].mData, 0, bytes);
+    }
+}
+
 static OSStatus pullForUnit(void *context, UInt32 frames, AudioBufferList *data) {
     return SGAudioPipelinePull(frames, data, NULL);
 }
@@ -63,7 +75,13 @@ static bool processPull(UInt32 frames, AudioBufferList *data, OSStatus *status) 
     atomic_store(&sg_busy, true);
     SGTimePitch *unit = atomic_load(&sg_chain);
     bool handles = data && atomic_load(&sg_engaged) && unit && fitsUnit(data, frames, unit);
-    if (handles) *status = SGTimePitchRender(unit, frames, data);
+    if (handles) {
+        OSStatus renderStatus = SGTimePitchRender(unit, frames, data);
+        if (renderStatus != noErr) {
+            zeroBufferList(data, frames);
+        }
+        if (status) *status = renderStatus;
+    }
     // An errored render may already have pulled input. Do not pull it a second time as a fallback.
     atomic_store(&sg_busy, false);
     return handles;
@@ -254,6 +272,7 @@ static SGTimePitch *unitForFormat(void) {
         if (unit) {
             SGTimePitchSetRate(unit, pull ? sg_speed : 1);
             SGTimePitchSetSemitones(unit, sg_semitones);
+            SGTimePitchReset(unit);
         }
         atomic_store(slot, unit);
         if (pull) atomic_store(&sg_chain, unit);
@@ -268,9 +287,9 @@ static SGTimePitch *unitForFormat(void) {
 static void report(void) {
     SGTimePitch *unit = atomic_load(tapped() ? &sg_chain : &sg_inPlace);
     if (!unit) return;
-    SGLog(@"redesign speed: %.2fx, %@, %u underruns, %u failures, largest pull %u, %.1f s of input", sg_speed,
+    SGLog(@"redesign speed: %.2fx, %@, %u underruns, %u failures, last AudioUnit error %d, largest pull %u, %.1f s of input", sg_speed,
           SGTimePitchIsVarispeed(unit) ? @"pitch following" : [NSString stringWithFormat:@"%+.0f st", sg_semitones],
-          SGTimePitchUnderruns(unit), SGTimePitchFailures(unit), SGTimePitchLargestPull(unit),
+          SGTimePitchUnderruns(unit), SGTimePitchFailures(unit), SGTimePitchLastError(unit), SGTimePitchLargestPull(unit),
           SGTimePitchConsumed(unit) / SGTimePitchSampleRate(unit));
 }
 
@@ -297,6 +316,7 @@ static void apply(void) {
     if (tapped() && atomic_load(&sg_chain) != unit) {
         // Pitch began or stopped following speed: the other unit takes the chain over, from silence.
         disengage();
+        SGTimePitchReset(unit);
         atomic_store(&sg_chain, unit);
         SGLog(@"redesign speed: the %@ takes over at %.2fx", SGTimePitchIsVarispeed(unit) ? @"varispeed" : @"time and pitch unit", sg_speed);
     }
@@ -373,7 +393,7 @@ void SGSetPlayerPitchFollowsSpeed(BOOL follows) {
 %ctor {
     storeFloat(&sg_speedBits, 1);
     storeFloat(&sg_gainBits, 1);
-    sg_follows = SGFlag(SGKeyPitchFollowsSpeed, NO);
+    sg_follows = SGFlag(SGKeyPitchFollowsSpeed, YES);
     static const SGAudioProcessor processor = {prepareOutput, rendered};
     SGAudioPipelineRegister(SGAudioStageSpeedPitch, &processor);
     SGAudioPipelineSetPullProcessor(processPull);

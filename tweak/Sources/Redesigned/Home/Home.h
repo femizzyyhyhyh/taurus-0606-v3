@@ -48,6 +48,8 @@ SGModRow *SGRHomeTopPicksRow(void);
 NSArray<SGModRow *> *SGRHomeGradientRows(void);
 void SGRHomeGradientRefresh(void);
 void SGRHomeProfilePhotoPreferenceChanged(void);
+// Temporarily restores Spotify's Home filter pills for Taurus navigation actions.
+void SGRHomeRevealFilterPills(BOOL reveal);
 
 // Whether the view sits in the shelf HomeTopPicks.x draws large (a card of it, or its cell).
 BOOL SGRHomeShelfIsLarge(UIView *view);

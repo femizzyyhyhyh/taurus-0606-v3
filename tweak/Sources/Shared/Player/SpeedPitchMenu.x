@@ -52,7 +52,6 @@ static const float kMinSpeed = 0.5f, kMaxSpeed = 2, kSpeedStep = 0.05f;
 static const float kMaxPitch = 12;
 // Speed is applied at most this often while the slider moves.
 static const NSTimeInterval kSpeedInterval = 0.05;
-
 static NSTimeInterval sg_moreTappedAt;
 static BOOL sg_open;
 static char kBlockKey, kDecidedKey, kWatchedKey, kShownAtKey, kRowsInKey, kAccessoryKey;

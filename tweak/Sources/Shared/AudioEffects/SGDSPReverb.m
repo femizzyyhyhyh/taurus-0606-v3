@@ -9,15 +9,15 @@ typedef struct {
 
 // Ambience, small room, medium room, large room, chamber, plate, small hall, large hall, cathedral.
 static const Preset kPresets[SGDSPReverbPresetCount] = {
-    {12, 0.002f, 0.012f, 0.35f, 0.20f, 400},
-    {18, 0.004f, 0.020f, 0.55f, 0.30f, 400},
-    {22, 0.006f, 0.032f, 0.90f, 0.50f, 400},
-    {24, 0.008f, 0.045f, 1.40f, 0.75f, 400},
-    {25, 0.005f, 0.030f, 1.20f, 0.90f, 600},
-    {22, 0.001f, 0.010f, 1.80f, 1.60f, 800},
-    {25, 0.012f, 0.060f, 1.90f, 1.00f, 400},
-    {28, 0.020f, 0.095f, 3.00f, 1.60f, 400},
-    {30, 0.030f, 0.150f, 6.50f, 3.00f, 400},
+    {10, 0.002f, 0.010f, 0.28f, 0.16f, 0},
+    {14, 0.003f, 0.016f, 0.42f, 0.24f, 0},
+    {18, 0.005f, 0.026f, 0.72f, 0.38f, 0},
+    {21, 0.007f, 0.038f, 1.10f, 0.58f, 0},
+    {22, 0.004f, 0.026f, 1.05f, 0.72f, 0},
+    {19, 0.001f, 0.009f, 1.55f, 1.25f, 0},
+    {22, 0.010f, 0.050f, 1.65f, 0.90f, 0},
+    {25, 0.016f, 0.080f, 2.45f, 1.35f, 0},
+    {27, 0.024f, 0.120f, 4.80f, 2.40f, 0},
 };
 
 struct SGDSPReverb {
@@ -78,9 +78,12 @@ void SGDSPReverbSet(SGDSPReverb *reverb, int preset, double amount) {
     const Preset *p = &kPresets[preset < 0 ? 0 : preset >= SGDSPReverbPresetCount ? SGDSPReverbPresetCount - 1 : preset];
     float level = (float)(amount < 0 ? 0 : amount > 100 ? 100 : amount) / 100.0f;
     const struct { AudioUnitParameterID id; float value; } values[] = {
-        {kReverb2Param_DryWetMix, p->mix * level}, {kReverb2Param_Gain, 0}, {kReverb2Param_MinDelayTime, p->minDelay},
-        {kReverb2Param_MaxDelayTime, p->maxDelay}, {kReverb2Param_DecayTimeAt0Hz, p->decay},
-        {kReverb2Param_DecayTimeAtNyquist, p->decayHigh}, {kReverb2Param_RandomizeReflections, p->density},
+        {kReverb2Param_DryWetMix, p->mix * level},
+        {kReverb2Param_Gain, -1.5f},
+        {kReverb2Param_MinDelayTime, p->minDelay},
+        {kReverb2Param_MaxDelayTime, p->maxDelay},
+        {kReverb2Param_DecayTimeAt0Hz, p->decay},
+        {kReverb2Param_DecayTimeAtNyquist, p->decayHigh},
     };
     for (size_t i = 0; i < sizeof values / sizeof *values; i++) {
         AudioUnitSetParameter(reverb->unit, values[i].id, kAudioUnitScope_Global, 0, values[i].value, 0);

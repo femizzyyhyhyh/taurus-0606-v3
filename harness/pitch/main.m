@@ -173,10 +173,10 @@ static void runPull(float rate, float semitones, bool varispeed, UInt32 slice) {
     double measured = frequency(left + (size_t)kRate, total - (size_t)kRate);
     double expected = 440 * (varispeed ? rate : pow(2, semitones / 12));
     double consumedRate = (double)SGTimePitchConsumed(unit) / total;
-    printf("pull %-9s rate %.2f %+6.2f st, slices %4u: %6.1f Hz (want %6.1f, %+.2f%%), consumed %.3fx, residual %6.1f dB, delay %4zu frames (unit %.1f ms), largest pull %u, failures %u\n",
+    printf("pull %-9s rate %.2f %+6.2f st, slices %4u: %6.1f Hz (want %6.1f, %+.2f%%), consumed %.3fx, residual %6.1f dB, delay %4zu frames (unit %.1f ms), largest pull %u, underruns %u, failures %u, last error %d\n",
            varispeed ? "varispeed" : "timepitch", rate, varispeed ? 12 * log2(rate) : semitones, slice, measured, expected, (measured / expected - 1) * 100,
            consumedRate, residual(left + (size_t)kRate, (size_t)kRate * 2, measured), onset(left, total), SGTimePitchLatency(unit) * 1000,
-           SGTimePitchLargestPull(unit), SGTimePitchFailures(unit));
+           SGTimePitchLargestPull(unit), SGTimePitchUnderruns(unit), SGTimePitchFailures(unit), SGTimePitchLastError(unit));
     free(left);
     free(right);
 }
@@ -277,7 +277,7 @@ int main(int argc, const char **argv) {
         for (int pattern = 0; pattern < 3; pattern++) {
             for (NSNumber *semitones in @[@-12, @-5, @-1, @0.5, @3, @7, @12]) runSine(semitones.floatValue, pattern);
         }
-        for (NSNumber *rate in @[@0.5, @0.75, @1, @1.25, @1.5, @2]) {
+        for (NSNumber *rate in @[@0.5, @0.75, @1, @1.25, @1.35, @1.5, @2]) {
             runPull(rate.floatValue, 0, false, 1024);
             runPull(rate.floatValue, 3, false, 1024);
             // Pitch going with speed: the old sliders' nearest whole semitone, the exact one, and the varispeed.
@@ -287,7 +287,7 @@ int main(int argc, const char **argv) {
             runPull(rate.floatValue, 0, true, 1024);
             runPull(rate.floatValue, 0, true, 4096);
         }
-        for (NSNumber *rate in @[@0.75, @1, @1.25, @1.5]) {
+        for (NSNumber *rate in @[@0.75, @1, @1.25, @1.35, @1.5]) {
             runClicks(rate.floatValue, 0, false);
             runClicks(rate.floatValue, 12 * log2f(rate.floatValue), false);
             runClicks(rate.floatValue, 0, true);

@@ -20,7 +20,7 @@ static NSArray<NSDictionary *> *tabPresets(void) {
         @{SGRNavbarTitle: @"Downloads", SGRNavbarURI: @"spotify:collection:downloads", SGRNavbarIcon: @"downloaded"},
         @{SGRNavbarTitle: @"Your Episodes", SGRNavbarURI: @"spotify:collection:your-episodes", SGRNavbarIcon: @"bookmark"},
         @{SGRNavbarTitle: @"Browse", SGRNavbarURI: @"spotify:browse", SGRNavbarIcon: @"browse"},
-        @{SGRNavbarTitle: @"New Releases", SGRNavbarURI: @"spotify:new-releases", SGRNavbarIcon: @"star"},
+        @{SGRNavbarTitle: @"New Releases", SGRNavbarURI: @"taurus:new-releases", SGRNavbarIcon: @"star"},
         @{SGRNavbarTitle: @"Made For You", SGRNavbarURI: @"spotify:made-for-you", SGRNavbarIcon: @"user"},
         @{SGRNavbarTitle: @"Concerts", SGRNavbarURI: @"spotify:concerts", SGRNavbarIcon: @"events"},
         @{SGRNavbarTitle: @"Queue", SGRNavbarURI: @"spotify:now-playing:queue", SGRNavbarIcon: @"queue"},
@@ -65,6 +65,10 @@ static void appendTab(NSDictionary *tab) {
 static NSArray<NSDictionary *> *openablePresets(void) {
     NSMutableArray<NSDictionary *> *kept = [NSMutableArray array];
     for (NSDictionary *tab in tabPresets()) {
+        if ([tab[SGRNavbarURI] isEqualToString:@"taurus:new-releases"]) {
+            [kept addObject:tab];
+            continue;
+        }
         NSString *via = nil;
         SGLinkRoute route = SGSpotifyURIRoute([NSURL URLWithString:tab[SGRNavbarURI]], &via);
         SGLog(@"navbar: preset %@ -> %@", tab[SGRNavbarURI],

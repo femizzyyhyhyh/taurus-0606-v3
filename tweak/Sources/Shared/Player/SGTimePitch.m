@@ -22,6 +22,7 @@ struct SGTimePitch {
     } output;
     float *outputData[kSGTimePitchMaxChannels];
     atomic_uint underruns, failures, largestPull;
+    atomic_int lastError;
     atomic_uint_fast64_t consumed;
     double latency;
 };
@@ -146,7 +147,10 @@ OSStatus SGTimePitchRender(SGTimePitch *unit, UInt32 frames, AudioBufferList *da
     AudioUnitRenderActionFlags flags = 0;
     OSStatus status = AudioUnitRender(unit->unit, &flags, &timestamp, 0, frames, data);
     unit->sampleTime += frames;
-    if (status != noErr) atomic_fetch_add_explicit(&unit->failures, 1, memory_order_relaxed);
+    if (status != noErr) {
+        atomic_fetch_add_explicit(&unit->failures, 1, memory_order_relaxed);
+        atomic_store_explicit(&unit->lastError, (int)status, memory_order_relaxed);
+    }
     return status;
 }
 
@@ -181,6 +185,10 @@ UInt32 SGTimePitchUnderruns(const SGTimePitch *unit) {
 
 UInt32 SGTimePitchFailures(const SGTimePitch *unit) {
     return atomic_load((atomic_uint *)&unit->failures);
+}
+
+int SGTimePitchLastError(const SGTimePitch *unit) {
+    return atomic_load((atomic_int *)&unit->lastError);
 }
 
 double SGTimePitchLatency(const SGTimePitch *unit) {

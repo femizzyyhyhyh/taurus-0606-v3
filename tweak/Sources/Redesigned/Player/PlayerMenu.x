@@ -1,11 +1,18 @@
 #import <objc/runtime.h>
+#import <objc/message.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
+#import "Shared/Player/PlayerState.h"
+#import "Shared/Player/SGLastTrack.h"
 #import "Shared/Player/SpeedPitch.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/LyricsSources/LyricsSources.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Shared/LocalFiles/LocalFiles.h"
+#import "Shared/LosslessSoulseek/LosslessSoulseek.h"
+#import "Shared/SGRLocalCanvasStore.h"
+#import "PlayerLocalCanvas.h"
 #import "Player.h"
 #import "SGRPlayerMenu.h"
 
@@ -27,14 +34,102 @@ static __weak UIView *sgr_moreButton;
 static NSTimeInterval sgr_moreTappedAt;
 static char kTakeoverKey, kWatchedKey, kDimmingKey, kMaskKey, kSavedMaskKey, kClaimKey, kTakenKey, kHiddenDimmingsKey;
 
+#pragma mark - local canvas video picker
+
+@interface SGRLocalCanvasPickerCoordinator : NSObject <UIDocumentPickerDelegate>
+@property (nonatomic, copy) NSString *trackKey;
+@end
+
+static SGRLocalCanvasPickerCoordinator *sgr_activeCanvasPicker;
+
+@implementation SGRLocalCanvasPickerCoordinator
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    #pragma unused(controller)
+    NSURL *picked = urls.firstObject;
+    NSString *key = self.trackKey;
+    sgr_activeCanvasPicker = nil;
+    if (!picked || !key.length) return;
+    NSError *error = nil;
+    BOOL saved = [[SGRLocalCanvasStore sharedStore] saveVideoFromURL:picked forTrackKey:key error:&error];
+    if (saved) {
+        SGLog(@"redesign player menu: saved local canvas video for key %@", key);
+        SGRRefreshActiveLocalCanvas();
+    } else {
+        SGLog(@"redesign player menu: failed saving local canvas video (%@)", error.localizedDescription);
+    }
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+    #pragma unused(controller)
+    sgr_activeCanvasPicker = nil;
+}
+@end
+
+static void SGRPresentLocalCanvasPicker(UIViewController *presenter, NSString *trackKey) {
+    if (!presenter || !trackKey.length) return;
+    UIDocumentPickerViewController *picker = nil;
+    if (@available(iOS 14.0, *)) {
+        picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeMovie, UTTypeVideo] asCopy:YES];
+    } else {
+        #pragma clang diagnostic push
+        #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        picker = [[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[@"public.movie", @"public.video"] inMode:UIDocumentPickerModeImport];
+        #pragma clang diagnostic pop
+    }
+    SGRLocalCanvasPickerCoordinator *coordinator = [SGRLocalCanvasPickerCoordinator new];
+    coordinator.trackKey = trackKey;
+    sgr_activeCanvasPicker = coordinator;
+    picker.delegate = coordinator;
+    picker.allowsMultipleSelection = NO;
+    [presenter presentViewController:picker animated:YES completion:nil];
+}
+
+static NSString *SGRLocalCanvasKeyForCurrentTrack(void) {
+    SPTPlayerTrack *track = SGPlayerState().track;
+    if (!track) return nil;
+    NSString *uri = SGURIString(track.URI);
+    NSDictionary *metadata = SGTrackOriginalMetadata(track) ?: ([track respondsToSelector:@selector(metadata)] ? track.metadata : nil);
+    BOOL isLocal = SGLocalFileIs(uri) || [uri hasPrefix:@"spotify:local:"] || [uri hasPrefix:@"file://"] || (uri.length && ![uri hasPrefix:@"spotify:track:"] && ![uri hasPrefix:@"spotify:episode:"]);
+    if (!isLocal && [metadata isKindOfClass:NSDictionary.class]) {
+        NSString *localFlag = [metadata[@"is_local"] isKindOfClass:NSString.class] ? metadata[@"is_local"] : nil;
+        if ([localFlag isEqualToString:@"true"] || [localFlag isEqualToString:@"1"]) {
+            isLocal = YES;
+        }
+    }
+    if (!isLocal) return nil;
+    NSString *title = nil;
+    if ([metadata isKindOfClass:NSDictionary.class] && [metadata[@"title"] isKindOfClass:NSString.class]) {
+        title = metadata[@"title"];
+    }
+    if (!title.length && [track respondsToSelector:@selector(name)]) {
+        id nameValue = ((id (*)(id, SEL))objc_msgSend)(track, @selector(name));
+        if ([nameValue isKindOfClass:NSString.class]) title = nameValue;
+    }
+    NSString *artist = nil;
+    if ([metadata isKindOfClass:NSDictionary.class] && [metadata[@"artist_name"] isKindOfClass:NSString.class]) {
+        artist = metadata[@"artist_name"];
+    } else if ([track respondsToSelector:@selector(artistName)]) {
+        id artistValue = ((id (*)(id, SEL))objc_msgSend)(track, @selector(artistName));
+        if ([artistValue isKindOfClass:NSString.class]) artist = artistValue;
+    }
+    NSString *album = ([metadata isKindOfClass:NSDictionary.class] && [metadata[@"album_title"] isKindOfClass:NSString.class]) ? metadata[@"album_title"] : nil;
+    long long durationMs = 0;
+    if ([metadata isKindOfClass:NSDictionary.class] && [metadata[@"duration"] respondsToSelector:@selector(longLongValue)]) {
+        durationMs = [metadata[@"duration"] longLongValue];
+    }
+    NSString *key = [[SGRLocalCanvasStore sharedStore] trackKeyForTitle:title artist:artist album:album durationMillis:durationMs isLocalFile:YES];
+    if (key.length) return key;
+    return uri.length ? [NSString stringWithFormat:@"local_uri_%@", uri] : @"local_track_fallback";
+}
+
 #pragma mark - where each of Spotify's rows goes
 
 typedef NS_ENUM(NSInteger, SGRPlayerMenuPlace) {
-    SGRPlaceMore,          // under More, the default for a number not known here
-    SGRPlaceTile,          // the row of three across the top
-    SGRPlaceMain,          // the first group of rows
-    SGRPlaceFeedback,      // with More
-    SGRPlaceDestructive,   // last, in red
+    SGRPlaceMore, // under More, the default for a number not known here
+    SGRPlaceTile, // the row of three across the top
+    SGRPlaceMain, // the first group of rows
+    SGRPlaceFeedback, // with More
+    SGRPlaceDestructive, // last, in red
 };
 
 typedef struct {
@@ -44,13 +139,13 @@ typedef struct {
 } SGRPlayerMenuKnownRow;
 
 static const SGRPlayerMenuKnownRow kKnown[] = {
-    {"19", SGRPlaceTile, "text.badge.plus"},                              // Add to playlist
-    {"11", SGRPlaceTile, "text.line.last.and.arrowtriangle.forward"},     // Add to Queue
-    {"9", SGRPlaceTile, "square.and.arrow.up"},                           // Share
-    {"59", SGRPlaceFeedback, "hand.thumbsdown"},                          // Exclude track from your taste profile
-    {"27", SGRPlaceDestructive, "minus.circle"},                          // Remove from this playlist
-    {"28", SGRPlaceMore, "quote.bubble"},                                 // Lyrics • On/Off: the redesign shows its own
-    {"34", SGRPlaceMore, "list.bullet"},                                  // Go to Queue: the footer has the queue glyph
+    {"19", SGRPlaceTile, "text.badge.plus"}, // Add to playlist
+    {"11", SGRPlaceTile, "text.line.last.and.arrowtriangle.forward"}, // Add to Queue
+    {"9", SGRPlaceTile, "square.and.arrow.up"}, // Share
+    {"59", SGRPlaceFeedback, "hand.thumbsdown"}, // Exclude track from your taste profile
+    {"27", SGRPlaceDestructive, "minus.circle"}, // Remove from this playlist
+    {"28", SGRPlaceMore, "quote.bubble"}, // Lyrics • On/Off: the redesign shows its own
+    {"34", SGRPlaceMore, "list.bullet"}, // Go to Queue: the footer has the queue glyph
 };
 
 static const SGRPlayerMenuKnownRow *knownRow(NSString *identifier) {
@@ -76,7 +171,9 @@ static UIImage *symbol(NSString *name) {
     sgr_moreButton = button;
     sgr_moreTappedAt = CACurrentMediaTime();
 }
+
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+    #pragma unused(recognizer, other)
     return YES;
 }
 @end
@@ -105,8 +202,7 @@ void SGRPlayerMenuWatchMoreButton(UIView *button) {
 @property (nonatomic) BOOL disabled;
 @end
 
-@implementation SGRPlayerMenuSpotifyRow
-@end
+@implementation SGRPlayerMenuSpotifyRow @end
 
 static UITableView *tableIn(UIView *root, int depth) {
     if ([root isKindOfClass:UITableView.class]) return (UITableView *)root;
@@ -278,8 +374,7 @@ static void keepRows(NSArray<SGRPlayerMenuSpotifyRow *> *rows, NSString *signatu
         [stored addObject:entry];
     }
     // A picture that does not archive costs the pictures, not the rows.
-    NSData *data = [NSKeyedArchiver archivedDataWithRootObject:stored requiringSecureCoding:YES error:nil]
-        ?: [NSKeyedArchiver archivedDataWithRootObject:bare requiringSecureCoding:YES error:nil];
+    NSData *data = [NSKeyedArchiver archivedDataWithRootObject:stored requiringSecureCoding:YES error:nil] ?: [NSKeyedArchiver archivedDataWithRootObject:bare requiringSecureCoding:YES error:nil];
     if (data) [NSUserDefaults.standardUserDefaults setObject:data forKey:kLastRowsKey];
 }
 
@@ -287,9 +382,9 @@ static void keepRows(NSArray<SGRPlayerMenuSpotifyRow *> *rows, NSString *signatu
 
 @interface SGRPlayerMenuTakeover : NSObject
 @property (nonatomic, weak) UIViewController *menu;
-@property (nonatomic, weak) UIViewController *sheet;   // the presented container the menu is in
+@property (nonatomic, weak) UIViewController *sheet; // the presented container the menu is in
 @property (nonatomic, strong) SGRPlayerMenuCard *card;
-@property (nonatomic, strong) UIControl *catcher;      // under the card: the dimming, and a tap outside
+@property (nonatomic, strong) UIControl *catcher; // under the card: the dimming, and a tap outside
 @property (nonatomic, weak) UIView *button;
 @property (nonatomic, copy) NSString *signature;
 @property (nonatomic) BOOL hasRows, complete, revealed, closing, grown;
@@ -437,7 +532,10 @@ static void closeCard(SGRPlayerMenuTakeover *t) {
     SGRPlayerMenuCard *card = t.card;
     UIControl *catcher = t.catcher;
     catcher.userInteractionEnabled = NO;
-    [UIView animateWithDuration:0.22 animations:^{ catcher.alpha = 0; } completion:^(BOOL finished) { [catcher removeFromSuperview]; }];
+    [UIView animateWithDuration:0.22 animations:^{ catcher.alpha = 0; } completion:^(BOOL finished) {
+        #pragma unused(finished)
+        [catcher removeFromSuperview];
+    }];
     [card shrinkAway:^{ [card removeFromSuperview]; }];
 }
 
@@ -519,8 +617,7 @@ static SGRPlayerMenuItem *backgroundStyleItem(SGRPlayerMenuTakeover *takeover) {
     NSArray<NSString *> *names = SGRPlayerBackgroundNames();
     SGRPlayerBackgroundKind current = SGRPlayerBackground();
     __weak SGRPlayerMenuTakeover *weak = takeover;
-    SGRPlayerMenuItem *item = [SGRPlayerMenuItem itemWithTitle:@"Background Style"
-                                                         image:symbol(@"circle.lefthalf.filled") action:nil];
+    SGRPlayerMenuItem *item = [SGRPlayerMenuItem itemWithTitle:@"Background Style" image:symbol(@"circle.lefthalf.filled") action:nil];
     item.key = @"spotifyglass.playerBackground";
     item.subtitle = names[(NSUInteger)current];
     NSMutableArray<SGRPlayerMenuItem *> *choices = [NSMutableArray arrayWithCapacity:names.count];
@@ -540,12 +637,10 @@ static SGRPlayerMenuItem *backgroundStyleItem(SGRPlayerMenuTakeover *takeover) {
 static SGRPlayerMenuItem *lyricsBlurItem(SGRPlayerMenuTakeover *takeover) {
     __weak SGRPlayerMenuTakeover *weak = takeover;
     BOOL enabled = SGRPlayerMotionLyricsBlurEnabled();
-    SGRPlayerMenuItem *item = [SGRPlayerMenuItem itemWithTitle:@"Lyrics Background Blur"
-                                                         image:symbol(@"drop.halffull") action:nil];
+    SGRPlayerMenuItem *item = [SGRPlayerMenuItem itemWithTitle:@"Lyrics Background Blur" image:symbol(@"drop.halffull") action:nil];
     item.key = @"spotifyglass.playerLyricsBlur";
     item.subtitle = enabled ? @"On" : @"Off";
     item.disabled = !SGKaraokePlayingTrack().length;
-
     NSMutableArray<SGRPlayerMenuItem *> *choices = [NSMutableArray arrayWithCapacity:2];
     for (NSNumber *value in @[@YES, @NO]) {
         BOOL choiceEnabled = value.boolValue;
@@ -571,12 +666,10 @@ static SGRPlayerMenuItem *lyricsSourceItem(SGRPlayerMenuTakeover *takeover) {
     NSString *track = SGKaraokePlayingTrack();
     NSString *selectedKey = SGLyricsProviderForTrack(track);
     SGLyricsProvider *selectedProvider = SGLyricsProviderFor(selectedKey);
-    SGRPlayerMenuItem *item = [SGRPlayerMenuItem itemWithTitle:@"Lyrics Source"
-                                                         image:symbol(@"text.quote") action:nil];
+    SGRPlayerMenuItem *item = [SGRPlayerMenuItem itemWithTitle:@"Lyrics Source" image:symbol(@"text.quote") action:nil];
     item.key = @"spotifyglass.playerLyricsSource";
     item.subtitle = selectedProvider.name ?: @"Automatic";
     item.disabled = !track.length;
-
     NSMutableArray<SGRPlayerMenuItem *> *choices = [NSMutableArray arrayWithCapacity:providers.count + 1];
     SGRPlayerMenuItem *automatic = [SGRPlayerMenuItem itemWithTitle:@"Automatic" image:nil action:^{
         NSString *currentTrack = SGKaraokePlayingTrack();
@@ -636,10 +729,98 @@ static SGRPlayerMenuItem *editInfoItem(SGRPlayerMenuTakeover *takeover) {
     return item;
 }
 
+static SGRPlayerMenuItem *localCanvasItem(SGRPlayerMenuTakeover *takeover) {
+    NSString *trackKey = SGRLocalCanvasKeyForCurrentTrack();
+    SGLog(@"redesign player menu: localCanvasItem trackKey=%@", trackKey ?: @"<nil>");
+    if (!trackKey.length) return nil;
+    BOOL hasExisting = ([[SGRLocalCanvasStore sharedStore] videoURLForTrackKey:trackKey] != nil);
+    __weak SGRPlayerMenuTakeover *weak = takeover;
+    if (!hasExisting) {
+        SGRPlayerMenuItem *importItem = [SGRPlayerMenuItem itemWithTitle:@"Import Local Canvas" image:symbol(@"film") action:^{
+            SGRPlayerMenuTakeover *strong = weak;
+            UIViewController *sheet = strong.sheet;
+            UIViewController *presenter = sheet.presentingViewController;
+            if (!strong || !sheet || !presenter) return;
+            closeCard(strong);
+            [sheet dismissViewControllerAnimated:NO completion:^{
+                SGRPresentLocalCanvasPicker(presenter, trackKey);
+            }];
+        }];
+        importItem.key = @"spotifyglass.localCanvas";
+        return importItem;
+    }
+
+    SGRPlayerMenuItem *parent = [SGRPlayerMenuItem itemWithTitle:@"Local Canvas" image:symbol(@"film.fill") action:nil];
+    parent.key = @"spotifyglass.localCanvas";
+    parent.subtitle = @"Active";
+    SGRPlayerMenuItem *replaceChoice = [SGRPlayerMenuItem itemWithTitle:@"Replace Video" image:nil action:^{
+        SGRPlayerMenuTakeover *strong = weak;
+        UIViewController *sheet = strong.sheet;
+        UIViewController *presenter = sheet.presentingViewController;
+        if (!strong || !sheet || !presenter) return;
+        closeCard(strong);
+        [sheet dismissViewControllerAnimated:NO completion:^{
+            SGRPresentLocalCanvasPicker(presenter, trackKey);
+        }];
+    }];
+    replaceChoice.key = @"spotifyglass.localCanvas.replace";
+    SGRPlayerMenuItem *removeChoice = [SGRPlayerMenuItem itemWithTitle:@"Remove Video" image:nil action:^{
+        SGRPlayerMenuTakeover *strong = weak;
+        [[SGRLocalCanvasStore sharedStore] removeVideoForTrackKey:trackKey error:nil];
+        SGRRefreshActiveLocalCanvas();
+        if (strong.sheet) {
+            closeCard(strong);
+            [strong.sheet dismissViewControllerAnimated:YES completion:nil];
+        }
+    }];
+    removeChoice.key = @"spotifyglass.localCanvas.remove";
+    removeChoice.destructive = YES;
+    parent.children = @[replaceChoice, removeChoice];
+    return parent;
+}
+
+static SGRPlayerMenuItem *losslessDownloadItem(SGRPlayerMenuTakeover *takeover) {
+    __weak SGRPlayerMenuTakeover *weak = takeover;
+    SPTPlayerTrack *track = SGPlayerState().track;
+    NSString *title = track.trackTitle;
+    SGRPlayerMenuItem *item = [SGRPlayerMenuItem itemWithTitle:@"Download lossless" image:symbol(@"arrow.down.circle") action:^{
+        SGRPlayerMenuTakeover *strong = weak;
+        SPTPlayerState *state = SGPlayerState();
+        NSString *trackTitle = state.track.trackTitle;
+        NSString *artist = state.track.artistName;
+        double duration = state.duration;
+        if (!trackTitle.length) return;
+
+        SGShownTrack *shown = SGShownTrackNow();
+        NSString *uri = shown.current ? shown.uri : SGURIString(state.track.URI);
+        NSString *album = shown.current ? shown.album : nil;
+
+        void (^launchWithCover)(UIImage *) = ^(UIImage *cover) {
+            [[SGLosslessSoulseekManager sharedManager] startDownloadForTitle:trackTitle
+                                                                    artist:artist
+                                                                     album:album
+                                                                       uri:uri
+                                                                  duration:duration
+                                                                  coverImg:cover];
+            if (strong.sheet) {
+                closeCard(strong);
+                [strong.sheet dismissViewControllerAnimated:YES completion:nil];
+            }
+        };
+
+        if (shown.current) {
+            SGShownTrackArtwork(shown, launchWithCover);
+        } else {
+            launchWithCover(nil);
+        }
+    }];
+    item.key = @"spotifyglass.downloadLossless";
+    item.disabled = !title.length;
+    return item;
+}
+
 static NSArray<SGRPlayerMenuSection *> *sectionsFor(SGRPlayerMenuTakeover *t, NSArray<SGRPlayerMenuSpotifyRow *> *rows) {
-    NSMutableArray<SGRPlayerMenuItem *> *tiles = [NSMutableArray array], *main = [NSMutableArray array],
-                                  *feedback = [NSMutableArray array], *more = [NSMutableArray array],
-                                  *destructive = [NSMutableArray array];
+    NSMutableArray<SGRPlayerMenuItem *> *tiles = [NSMutableArray array], *main = [NSMutableArray array], *feedback = [NSMutableArray array], *more = [NSMutableArray array], *destructive = [NSMutableArray array];
     for (SGRPlayerMenuSpotifyRow *row in rows) {
         const SGRPlayerMenuKnownRow *known = knownRow(row.identifier);
         SGRPlayerMenuItem *item = itemFor(t, row, known);
@@ -663,8 +844,11 @@ static NSArray<SGRPlayerMenuSection *> *sectionsFor(SGRPlayerMenuTakeover *t, NS
     [main addObject:speedAndPitchItem()];
     [main addObject:lockScreenStyleItem(t)];
     [main addObject:backgroundStyleItem(t)];
+    [main addObject:losslessDownloadItem(t)];
     [main addObject:lyricsBlurItem(t)];
     [main addObject:lyricsSourceItem(t)];
+    SGRPlayerMenuItem *localCanvas = localCanvasItem(t);
+    if (localCanvas) [main addObject:localCanvas];
     SGRPlayerMenuItem *editInfo = editInfoItem(t);
     if (editInfo) [main addObject:editInfo];
     if (more.count == 1) {
@@ -675,8 +859,12 @@ static NSArray<SGRPlayerMenuSection *> *sectionsFor(SGRPlayerMenuTakeover *t, NS
         item.children = more;
         [feedback addObject:item];
     }
-    return @[[SGRPlayerMenuSection sectionWithItems:tiles tiles:YES], [SGRPlayerMenuSection sectionWithItems:main tiles:NO],
-             [SGRPlayerMenuSection sectionWithItems:feedback tiles:NO], [SGRPlayerMenuSection sectionWithItems:destructive tiles:NO]];
+    return @[
+        [SGRPlayerMenuSection sectionWithItems:tiles tiles:YES],
+        [SGRPlayerMenuSection sectionWithItems:main tiles:NO],
+        [SGRPlayerMenuSection sectionWithItems:feedback tiles:NO],
+        [SGRPlayerMenuSection sectionWithItems:destructive tiles:NO]
+    ];
 }
 
 #pragma mark firing a row
@@ -717,7 +905,6 @@ static void pass(SGRPlayerMenuTakeover *t) {
     UIView *container = t.sheet.presentationController.containerView;
     if (!container) return;
     hideSheet(t, container);
-
     if (!t.card) {
         t.catcher = [UIControl new];
         t.catcher.backgroundColor = [UIColor colorWithWhite:0 alpha:kDimming];
@@ -747,7 +934,6 @@ static void pass(SGRPlayerMenuTakeover *t) {
         [container bringSubviewToFront:t.catcher];
         [container bringSubviewToFront:t.card];
     }
-
     UITableView *table = tableIn(menu.viewIfLoaded, 0);
     BOOL complete = NO;
     NSArray<SGRPlayerMenuSpotifyRow *> *rows = table ? readRows(table, &complete) : @[];
@@ -762,9 +948,7 @@ static void pass(SGRPlayerMenuTakeover *t) {
         NSString *signature = signatureOf(rows);
         t.complete = complete;
         if (first) {
-            SGLog(@"redesign player menu: Spotify's rows in %.2f s after the tap, %@%@", CACurrentMediaTime() - t.tappedAt,
-                  [signature isEqualToString:t.signature] ? @"the last menu's" : t.signature ? @"not the last menu's" : @"none shown before",
-                  complete ? @"" : @" (not all of them read yet)");
+            SGLog(@"redesign player menu: Spotify's rows in %.2f s after the tap, %@%@", CACurrentMediaTime() - t.tappedAt, [signature isEqualToString:t.signature] ? @"the last menu's" : t.signature ? @"not the last menu's" : @"none shown before", complete ? @"" : @" (not all of them read yet)");
         }
         if (complete) {
             [t.poll invalidate];
@@ -783,7 +967,6 @@ static void pass(SGRPlayerMenuTakeover *t) {
             [t.card showSections:sectionsFor(t, rows)];
         }
     }
-
     if (!t.grown) {
         t.grown = YES;
         placeCard(t, container);
@@ -831,10 +1014,8 @@ static SGRPlayerMenuTakeover *takeoverFor(UIViewController *menu) {
     UIViewController *sheet = presentedSheet(menu);
     if (sheet) objc_setAssociatedObject(sheet, &kTakenKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(menu, &kTakeoverKey, t, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-
     __weak SGRPlayerMenuTakeover *weak = t;
-    t.speedObserver = [NSNotificationCenter.defaultCenter addObserverForName:SGSpeedPitchChangedNotification object:nil
-                                                                      queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+    t.speedObserver = [NSNotificationCenter.defaultCenter addObserverForName:SGSpeedPitchChangedNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
         [weak.card setSubtitle:note.userInfo[@"summary"] forKey:@"spotifyglass.speedPitch"];
         // Pitch following speed folds its slider away, and the panel with it.
         [weak.card setExpansionHeight:SGSpeedPitchPanelHeight() forKey:@"spotifyglass.speedPitch"];
@@ -857,8 +1038,7 @@ static SGRPlayerMenuTakeover *takeoverFor(UIViewController *menu) {
             reveal(strong, [NSString stringWithFormat:@"the table has %ld rows and none could be read", (long)rowCount(table)]);
             return;
         }
-        SGLog(@"redesign player menu: no rows of Spotify's %.0f s after the tap, still waiting with %@", kRowsWait,
-              strong.provisional ? @"the last menu's rows" : @"a spinner");
+        SGLog(@"redesign player menu: no rows of Spotify's %.0f s after the tap, still waiting with %@", kRowsWait, strong.provisional ? @"the last menu's rows" : @"a spinner");
     });
     SGLog(@"redesign player menu: the ⋯'s sheet taken over");
     return t;
@@ -885,8 +1065,7 @@ static void findDark(UIView *view, UIView *window, CGFloat alpha, int depth, NSM
     if (!covers) return;
     NSString *dark = darkness(view.backgroundColor) ?: (view.layer.backgroundColor ? darkness([UIColor colorWithCGColor:view.layer.backgroundColor]) : nil);
     if (dark && alpha > 0.05) {
-        [out addObject:[NSString stringWithFormat:@"%@%@ bg %@ alpha %.2f", NSStringFromClass(view.class),
-                        view.accessibilityIdentifier.length ? [@" id=" stringByAppendingString:view.accessibilityIdentifier] : @"", dark, alpha]];
+        [out addObject:[NSString stringWithFormat:@"%@%@ bg %@ alpha %.2f", NSStringFromClass(view.class), view.accessibilityIdentifier.length ? [@" id=" stringByAppendingString:view.accessibilityIdentifier] : @"", dark, alpha]];
     }
     for (UIView *child in view.subviews) findDark(child, window, alpha, depth + 1, out);
 }
@@ -902,8 +1081,7 @@ static void logDarkness(UIView *anyView) {
                 if (window.hidden) continue;
                 NSMutableArray<NSString *> *dark = [NSMutableArray array];
                 findDark(window, window, 1, 0, dark);
-                [lines addObject:[NSString stringWithFormat:@"%@ level %.0f: %@", NSStringFromClass(window.class), window.windowLevel,
-                                  dark.count ? [dark componentsJoinedByString:@"; "] : @"nothing dark over it"]];
+                [lines addObject:[NSString stringWithFormat:@"%@ level %.0f: %@", NSStringFromClass(window.class), window.windowLevel, dark.count ? [dark componentsJoinedByString:@"; "] : @"nothing dark over it"]];
             }
             SGLog(@"redesign player menu: %.2f s after the sheet began: %@", after.doubleValue, [lines componentsJoinedByString:@" | "]);
         });
@@ -911,7 +1089,6 @@ static void logDarkness(UIView *anyView) {
 }
 
 %hook _TtC22NavigationUI_SheetImpl27SheetPresentationController
-
 - (void)presentationTransitionWillBegin {
     %orig;
     UIPresentationController *presentation = (UIPresentationController *)self;
@@ -939,11 +1116,9 @@ static void logDarkness(UIView *anyView) {
         hidePresentation(presentation.presentedView, presentation.containerView);
     }
 }
-
 %end
 
 %hook _TtC24ContextMenu_InternalImpl25ContextMenuViewController
-
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
     SGRPlayerMenuTakeover *t = takeoverFor((UIViewController *)self);
@@ -973,7 +1148,17 @@ static void logDarkness(UIView *anyView) {
     if (!leaving && navigation.viewControllers.count > 1) reveal(t, @"Spotify opened a page of its own on it");
     else closeCard(t);
 }
+%end
 
+extern void SGToggleElementInspector(void);
+
+%hook UIWindow
+- (void)motionEnded:(UIEventSubtype)motion withEvent:(UIEvent *)event {
+    %orig;
+    if (motion == UIEventSubtypeMotionShake) {
+        SGToggleElementInspector();
+    }
+}
 %end
 
 %ctor {

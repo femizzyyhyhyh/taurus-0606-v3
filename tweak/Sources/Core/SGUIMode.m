@@ -21,6 +21,15 @@ BOOL SGNativeUI(void) {
     return !SGRedesignedUI();
 }
 
-BOOL SGRedesignedUIStored(void) {
-    return SGRedesignAvailable() && SGFlag(SGKeyRedesign, YES);
+SGAppearanceMode SGAppearanceModeStored(void) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if ([defaults objectForKey:SGKeyAppearanceMode]) {
+        NSInteger mode = [defaults integerForKey:SGKeyAppearanceMode];
+        if (mode < SGAppearanceModeClassic || mode > SGAppearanceModeMP3) mode = SGAppearanceModeClassic;
+        if (mode == SGAppearanceModeMP3) mode = SGAppearanceModeAppleMusic;
+        return SGRedesignAvailable() ? (SGAppearanceMode)mode : SGAppearanceModeClassic;
+    }
+    return SGRedesignAvailable() && SGFlag(SGKeyRedesign, YES) ? SGAppearanceModeAppleMusic : SGAppearanceModeClassic;
 }
+
+BOOL SGRedesignedUIStored(void) { return SGAppearanceModeStored() != SGAppearanceModeClassic && SGRedesignAvailable(); }

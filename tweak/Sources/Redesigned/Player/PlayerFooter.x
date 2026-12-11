@@ -11,17 +11,13 @@
 // lyrics in the player on and off (PlayerLyrics.x): filled while they are up, dimmed and dead for a
 // track that has none.
 //
-// The row sits lower than Spotify puts it, just over the home indicator the way the Music app's does
-// (issue #54): the footer unit's view is translated down, the controls follow it part of the way, and a
-// band of the redesign's hands the touches below the bottom stack's bounds back to the row.
-//
-// Tree (trees/clean/player/01.txt:295-320): FooterElementsUnit's view 402x44 > UIStackView 382x44 >
-// ElementView > ConnectButtonOutputSwitcherViewHolder id=Components.ConnectButtonOutputSwitcher 153x36
-// (a 19x19 UIImageView glyph and a MarqueeLabel with the device name), a spacer, a hidden media trimmer,
-// ElementView > EncoreButton id=ShareButtonNowPlayingView 44x44, ElementView > Queue control
-// id=QueueButtonNowPlaying 47x32.
+// The row sits lower than Spotify puts it, just over the home indicator (or above any bottom peek card
+// like "Play more from...") the way the Music app's does (issue #54): the footer unit's view is
+// translated down, the controls follow it part of the way, and a band of the redesign's hands the
+// touches below the bottom stack's bounds back to the row.
 #import <substrate.h>
 #import "Core/SGCore.h"
+#import "Core/SGUIMode.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Shared/Player/PlayerState.h"
 #import "Player.h"
@@ -30,14 +26,11 @@ static const CGFloat kLyricsGlyphSize = 20;
 // Filled and at full strength while the lyrics are up, the way the Music app marks the control that is on.
 static NSString *const kLyricsSymbol = @"quote.bubble", *const kLyricsSymbolOpen = @"quote.bubble.fill";
 // Where the three glyphs sit, as parts of the footer's width.
-static const CGFloat kLeading = 0.2, kMiddle = 0.5, kTrailing = 0.8;
+static const CGFloat kLeading = 0.18, kMiddle = 0.5, kTrailing = 0.82;
 static const CGFloat kGlyphMaxWidth = 30;
 
-// Issue #54: Spotify ends its bottom stack 61pt above the screen's bottom (01.txt:127, 576.67 + 236 of
-// 874), so the row's middle sat 83pt up, well clear of the home indicator, and the controls crowded it.
-// The Music app keeps that row just over the home indicator: its middle this far above the safe area's
-// bottom, and never less than kRowMinBottom above the screen's on a phone without a home indicator.
-static const CGFloat kRowAboveSafeArea = 20, kRowMinBottom = 34;
+// Keep the footer row clear of both the home indicator and any bottom "Play more from..." peek card.
+static const CGFloat kRowAboveSafeArea = 44, kRowMinBottom = 56;
 // The controls follow a share of the row's move when nothing stands between them, so the gaps above
 // and below them even out instead of all the room opening under them.
 static const CGFloat kControlsShare = 0.3;
@@ -47,6 +40,7 @@ static const CGFloat kVolumeMargin = 24;
 static const CGFloat kVolumeLift = 10;
 
 static char kConnectKey, kShareKey, kTrimmerKey, kSharedByKey, kQueueKey, kLyricsGlyphKey, kReachKey;
+static char kAppleMusicQueueGlyphKey;
 static __weak SGRGlyphButton *sg_lyricsGlyph;
 static __weak UIView *sg_footerHost;
 static BOOL sg_playerIsVisible;
@@ -145,7 +139,6 @@ void SGRPlayerLyricsChanged(void) {
     if (animated) SGRAnimate(SGRMotionFade, mark, nil);
     else mark();
 }
-
 static SGRGlyphButton *lyricsGlyphIn(UIView *host) {
     SGRGlyphButton *glyph = objc_getAssociatedObject(host, &kLyricsGlyphKey);
     if (!glyph) {
@@ -160,6 +153,42 @@ static SGRGlyphButton *lyricsGlyphIn(UIView *host) {
 }
 
 #pragma mark - the row
+
+// Apple Music uses a plain queue-list glyph. Keep Spotify's queue button and its action intact;
+ // only replace the artwork inside it while Apple Music appearance is active.
+static void appleMusicQueueGlyph(UIView *button) {
+    if (SGAppearanceModeStored() != SGAppearanceModeAppleMusic || !button) return;
+    static Class encoreIcon, lottie;
+    if (!encoreIcon) encoreIcon = NSClassFromString(@"SPTEncoreIconView");
+    if (!lottie) lottie = NSClassFromString(@"Lottie.LottieAnimationView");
+    SGForEachView(button, ^(UIView *view) {
+        if (view == button || [view isKindOfClass:SGRGlyphView.class]) return;
+        BOOL nativeGlyph = [view isKindOfClass:UIImageView.class] || (encoreIcon && [view isKindOfClass:encoreIcon]);
+        BOOL nativeAnimation = (lottie && [view isKindOfClass:lottie]) || [NSStringFromClass(view.class) containsString:@"LottieAnimationView"];
+        if (nativeGlyph || nativeAnimation) {
+            view.alpha = 0;
+            view.hidden = YES;
+            view.userInteractionEnabled = NO;
+            view.accessibilityElementsHidden = YES;
+        }
+    });
+    SGRGlyphView *glyph = objc_getAssociatedObject(button, &kAppleMusicQueueGlyphKey);
+    if (!glyph) {
+        glyph = [[SGRGlyphView alloc] initWithSymbol:@"list.bullet" pointSize:21 weight:UIImageSymbolWeightRegular];
+        objc_setAssociatedObject(button, &kAppleMusicQueueGlyphKey, glyph, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    glyph.tintColor = SGRSecondary();
+    glyph.bounds = CGRectMake(0, 0, 28, 28);
+    glyph.contentMode = UIViewContentModeScaleAspectFit;
+    glyph.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin |
+                             UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+    if (glyph.superview != button) [button addSubview:glyph];
+    glyph.center = CGPointMake(CGRectGetMidX(button.bounds), CGRectGetMidY(button.bounds));
+    glyph.hidden = NO;
+    glyph.alpha = 1;
+    glyph.userInteractionEnabled = NO;
+    if (button.subviews.lastObject != glyph) [button bringSubviewToFront:glyph];
+}
 
 static UIView *connectGlyphIn(UIView *holder) {
     __block UIView *glyph = nil;
@@ -234,6 +263,23 @@ static UIView *rowAbove(UIView *row) {
     return best;
 }
 
+// Find the top edge of any bottom peek/drawer bar ("Play more from...") sitting below the stack so
+// the footer row never overlaps or gets swallowed by it.
+static CGFloat bottomCardTopIn(UIView *player, UIView *stack) {
+    CGFloat height = player.bounds.size.height;
+    CGFloat lowestAllowed = height;
+    CGFloat stackBottom = CGRectGetMaxY([stack convertRect:stack.bounds toView:player]);
+    for (UIView *sub in player.subviews) {
+        if (sub == stack || [sub isKindOfClass:SGRFooterReach.class] || sub.hidden || sub.alpha < 0.01) continue;
+        CGRect f = sub.frame;
+        if (f.size.width < player.bounds.size.width * 0.7 || f.size.height < 24 || f.size.height > 140) continue;
+        if (CGRectGetMinY(f) >= stackBottom - 24 && CGRectGetMaxY(f) >= height - 20) {
+            lowestAllowed = MIN(lowestAllowed, CGRectGetMinY(f));
+        }
+    }
+    return lowestAllowed;
+}
+
 static void lowerRow(UIView *row) {
     UIView *stack = row.superview, *player = stack.superview;
     UIWindow *window = row.window;
@@ -241,7 +287,9 @@ static void lowerRow(UIView *row) {
     // Where the stack put the row, the row's own transform left out, and where it belongs.
     CGFloat middle = [stack convertPoint:row.center toView:player].y;
     CGFloat height = player.bounds.size.height;
-    CGFloat target = height - MAX(window.safeAreaInsets.bottom + kRowAboveSafeArea, kRowMinBottom);
+    CGFloat bottomLimit = bottomCardTopIn(player, stack);
+    CGFloat target = MIN(height - MAX(window.safeAreaInsets.bottom + kRowAboveSafeArea, kRowMinBottom),
+                         bottomLimit - row.bounds.size.height / 2 - 8);
     CGFloat move = MAX(0, round(target - middle));
     CGAffineTransform down = CGAffineTransformMakeTranslation(0, move);
     if (!CGAffineTransformEqualToTransform(row.transform, down)) row.transform = down;
@@ -272,16 +320,15 @@ static void lowerRow(UIView *row) {
         objc_setAssociatedObject(row, &kReachKey, reach, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (reach.superview != player) [player addSubview:reach];
-    CGRect stackFrame = [stack convertRect:stack.bounds toView:player];
+    else if (player.subviews.lastObject != reach) [player bringSubviewToFront:reach];
     CGRect drawn = [row convertRect:row.bounds toView:player];
-    CGFloat from = CGRectGetMaxY(stackFrame);
-    CGRect band = CGRectMake(CGRectGetMinX(drawn), from, drawn.size.width, MAX(0, CGRectGetMaxY(drawn) - from));
+    CGRect band = CGRectInset(drawn, 0, -6);
     if (!CGRectEqualToRect(reach.frame, band)) reach.frame = band;
-
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        SGLog(@"redesign player: footer row from %.0f to %.0f of %.0f (safe area %.0f), controls %@ %.0f, volume %@", middle, middle + move, height,
-              window.safeAreaInsets.bottom, controls ? @"follow" : @"stay", controls ? round(move * share) : 0, SGRPlayerVolumeOn() ? @"on" : @"off");
+        SGLog(@"redesign player: footer row from %.0f to %.0f of %.0f (safe area %.0f, bottomLimit %.0f), controls %@ %.0f, volume %@",
+              middle, middle + move, height, window.safeAreaInsets.bottom, bottomLimit,
+              controls ? @"follow" : @"stay", controls ? round(move * share) : 0, SGRPlayerVolumeOn() ? @"on" : @"off");
     });
 }
 
@@ -310,11 +357,6 @@ static void lowerRow(UIView *row) {
     SGRPlayerVanish(sharedBy);
     SGRPlayerVanish(arrangedAround(sharedBy, host));
 
-    SGRGlyphButton *lyrics = lyricsGlyphIn(host);
-    lyrics.bounds = CGRectMake(0, 0, 44, 44);
-    lyrics.center = CGPointMake(round(width * (rtl ? kTrailing : kLeading)), middleY);
-    SGRPlayerLyricsChanged();
-
     UIView *connect = SGRFindByIdentifier(host, @"Components.ConnectButtonOutputSwitcher", &kConnectKey);
     // The unit lays out before Connect has sized its glyph, the first time the player opens: Connect is laid
     // out first so the glyph is there to move to the middle. Should it still be missing, Connect stays where
@@ -336,9 +378,20 @@ static void lowerRow(UIView *row) {
     CGFloat connectFrom = glyph ? moveTo(arrangedAround(connect, host), glyph, CGPointMake(CGRectGetMidX(glyph.bounds), CGRectGetMidY(glyph.bounds)), host, round(width * kMiddle)) : -1;
 
     UIView *queue = SGRFindByIdentifier(host, @"QueueButtonNowPlaying", &kQueueKey);
+    appleMusicQueueGlyph(queue);
     CGFloat queueFrom = moveTo(arrangedAround(queue, host), queue, CGPointMake(CGRectGetMidX(queue.bounds), CGRectGetMidY(queue.bounds)), host, round(width * (rtl ? kLeading : kTrailing)));
 
+    UIView *anchor = glyph ?: (connect ?: queue);
+    CGFloat rowY = anchor && anchor.superview ? round([anchor.superview convertPoint:anchor.center toView:host].y) : round(middleY);
+
+    SGRGlyphButton *lyrics = lyricsGlyphIn(host);
+    lyrics.bounds = CGRectMake(0, 0, 48, 48);
+    lyrics.center = CGPointMake(round(width * (rtl ? kTrailing : kLeading)), rowY);
+    SGRPlayerLyricsChanged();
+
     lowerRow(host);
+    lyrics.center = CGPointMake(round(width * (rtl ? kTrailing : kLeading)), rowY);
+    if (lyrics.superview == host && host.subviews.lastObject != lyrics) [host bringSubviewToFront:lyrics];
     coverConnect(arrangedAround(connect, host), glyph);
 
     static dispatch_once_t once;

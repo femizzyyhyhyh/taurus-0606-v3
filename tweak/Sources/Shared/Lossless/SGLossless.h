@@ -20,4 +20,6 @@ NSDictionary *_Nullable SGLosslessCheck(NSString *_Nullable *_Nonnull error);
 void SGLosslessStop(BOOL release);
 // Whether the file plays now: anchored, and nothing has changed the source since.
 BOOL SGLosslessPlaying(void);
+// Start the coordinator after a lossless file is downloaded, even if Spotify was already open.
+void SGLosslessEnable(void);
 NS_ASSUME_NONNULL_END

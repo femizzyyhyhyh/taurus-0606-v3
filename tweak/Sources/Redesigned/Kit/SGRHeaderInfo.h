@@ -13,6 +13,7 @@ extern const CGFloat SGRHeaderInfoTitleRise;  // 56, of the content over the pic
 // sizeThatFits:. The page's picture is laid out without it, so it rises over the picture rather than shortening it.
 - (void)showCard:(UIView *)card;
 - (void)showCreatorLink:(UIView *)control;
+- (void)setActionsHidden:(BOOL)hidden;
 @property (nonatomic, copy) BOOL (^trailingState)(BOOL *on);
 @property (nonatomic, copy) NSString *trailingOffSymbol;
 @property (nonatomic, copy) NSString *trailingOnSymbol;

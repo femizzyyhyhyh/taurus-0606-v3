@@ -30,8 +30,22 @@ static const double kRetrySeconds = 2;
 }
 
 - (void)tick {
+    id autoSwapSetting = [NSUserDefaults.standardUserDefaults objectForKey:@"spotifyglass.lossless.autoSwap"];
+    if (autoSwapSetting && ![autoSwapSetting boolValue]) {
+        if (_path || SGLosslessPlaying()) SGLosslessStop(YES);
+        _path = nil;
+        _looked = NO;
+        _nextHas = NO;
+        _failures = 0;
+        _gaveUpEpoch = 0;
+        SGLosslessLowerQuality(NO);
+        return;
+    }
     SPTPlayerState *state = SGPlayerState();
-    NSString *track = SGURIString(state.track.URI);
+    if (!state) return;
+    SPTPlayerTrack *currentTrack = state.track;
+    NSString *track = currentTrack && [currentTrack respondsToSelector:@selector(URI)]
+        ? SGURIString(currentTrack.URI) : nil;
     if (![track isEqualToString:_track]) {
         if (_path) SGLosslessStop(YES);
         _track = track;
@@ -42,7 +56,7 @@ static const double kRetrySeconds = 2;
     }
     // A track's first report can come before its title and length: look again until both are known.
     if (track && !_looked) {
-        NSString *title = state.track.trackTitle;
+        NSString *title = [currentTrack respondsToSelector:@selector(trackTitle)] ? currentTrack.trackTitle : nil;
         _path = SGLosslessStoreFile(track, title ?: @"", state.duration);
         _looked = _path || (title.length && state.duration > 0);
         if (_looked) SGLog(@"lossless: %@ (%.1f s): %@", track, state.duration, _path.lastPathComponent ?: @"no file");
@@ -50,14 +64,27 @@ static const double kRetrySeconds = 2;
     // Spotify fetches a song as it starts, so its quality is set while the one before plays.
     id future = [state respondsToSelector:@selector(future)] ? state.future : nil;
     id upcoming = [future isKindOfClass:NSArray.class] ? [(NSArray *)future firstObject] : nil;
-    SPTPlayerTrack *next = [upcoming isKindOfClass:objc_getClass("SPTPlayerTrack")] ? upcoming : nil;
+    Class trackClass = objc_getClass("SPTPlayerTrack");
+    SPTPlayerTrack *next = trackClass && [upcoming isKindOfClass:trackClass] ? upcoming : nil;
     NSString *nextURI = SGURIString(next.URI);
     // Again when the folder changes: a file can arrive while the song before plays.
     NSDate *changed = [NSFileManager.defaultManager attributesOfItemAtPath:SGLosslessStoreDirectory() error:NULL].fileModificationDate;
-    if (![nextURI isEqualToString:_next] || ![changed isEqualToDate:_folderChanged]) {
+    BOOL storeChanged = ![changed isEqualToDate:_folderChanged];
+    if (![nextURI isEqualToString:_next] || storeChanged) {
         _next = nextURI;
         _folderChanged = changed;
         _nextHas = nextURI && SGLosslessStoreHas(nextURI, next.trackTitle ?: @"");
+    }
+    // A download can finish while this same track is already playing. Recheck its file when the library changes.
+    if (track && !_path && _looked && storeChanged) {
+        _path = SGLosslessStoreFile(track,
+            [currentTrack respondsToSelector:@selector(trackTitle)] ? (currentTrack.trackTitle ?: @"") : @"",
+            state.duration);
+        if (_path) {
+            _failures = 0;
+            _gaveUpEpoch = 0;
+            SGLog(@"lossless: found %@ for the current track", _path.lastPathComponent);
+        }
     }
     SGLosslessLowerQuality(_nextHas);
 
@@ -96,13 +123,22 @@ static const double kRetrySeconds = 2;
 }
 @end
 
-%ctor {
-    if (!SGHidden(SGKeyLossless)) return;
+static SGLosslessCoordinator *sg_losslessCoordinator;
+static BOOL sg_losslessEnabled;
+
+void SGLosslessEnable(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        static SGLosslessCoordinator *coordinator;
-        coordinator = [SGLosslessCoordinator new];
-        SGAddPlayerStateObserver(coordinator);
+        if (sg_losslessEnabled) return;
+        sg_losslessEnabled = YES;
+        sg_losslessCoordinator = [SGLosslessCoordinator new];
+        SGAddPlayerStateObserver(sg_losslessCoordinator);
         // Position reports are not change callbacks, and a seek or resume shows only in the source's epoch.
-        [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) { [coordinator tick]; }];
+        [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) {
+            [sg_losslessCoordinator tick];
+        }];
     });
+}
+
+%ctor {
+    if (SGHidden(SGKeyLossless)) SGLosslessEnable();
 }

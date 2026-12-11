@@ -1,4 +1,5 @@
 #import "Core/SGCore.h"
+#import "Core/SGUIMode.h"
 #import "Navbar.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/NowPlayingBar/NowPlayingBar.h"
@@ -67,7 +68,6 @@ static NSArray<UIView *> *tabItems(UIView *tabBar) {
 static BOOL isHome(UIView *item, UIView *tabBar) {
     return item && item == SGRowIn(tabBar).arrangedSubviews.firstObject;
 }
-
 static UILabel *labelIn(UIView *item) {
     __block UILabel *label = nil;
     SGForEachView(item, ^(UIView *v) {
@@ -137,7 +137,6 @@ static UIImage *customGlyph(NSString *name, BOOL symbols) {
     if (image) [cache setObject:image forKey:key];
     return image;
 }
-
 static UIImage *stockGlyph(NSString *name, BOOL active) {
     if (!name.length) return nil;
     static NSCache<NSString *, UIImage *> *cache;
@@ -196,7 +195,7 @@ static UIImage *glyphOf(UIView *item, BOOL active) {
                 break;
             }
         }
-        if (SGFlag(SGRKeyNavbarAppleIcons, NO)) {
+        if (SGFlag(SGRKeyNavbarAppleIcons, NO) || SGAppearanceModeStored() == SGAppearanceModeAppleMusic) {
             NSString *symbol = appleMusicSymbolForTab(title);
             if (symbol) return customGlyph(symbol, YES);
         }
@@ -277,7 +276,6 @@ static void forwardTap(UIView *item) {
         SGLogLong(@"navbar", out);
     }
 }
-
 #pragma mark - the two round buttons
 
 static const CGFloat kDockSize = 48, kDockGap = 8;
@@ -537,7 +535,7 @@ static void applyMinimized(UIView *stockBar, BOOL animated) {
 
 @end
 
-static const CGFloat kFadeRise = 112;
+static const CGFloat kFadeRise = 64;
 static const NSUInteger kFadeStops = 7;
 
 @interface SGRTabBarHost : UIView
@@ -550,14 +548,16 @@ static const NSUInteger kFadeStops = 7;
 
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
+    self.backgroundColor = UIColor.clearColor;
+    self.opaque = NO;
     _fade = [CAGradientLayer layer];
     NSNull *off = NSNull.null;
     _fade.actions = @{@"bounds": off, @"position": off, @"frame": off};
-    // Fade to half black on a smoothstep, so there is no edge where it starts.
+    // Soft low-alpha fade so it never turns into a solid black block above the bar.
     NSMutableArray *colors = [NSMutableArray array], *locations = [NSMutableArray array];
     for (NSUInteger i = 0; i < kFadeStops; i++) {
         CGFloat t = (CGFloat)i / (kFadeStops - 1);
-        [colors addObject:(id)[UIColor colorWithWhite:0 alpha:0.5 * t * t * (3 - 2 * t)].CGColor];
+        [colors addObject:(id)[UIColor colorWithWhite:0 alpha:0.22 * t * t * (3 - 2 * t)].CGColor];
         [locations addObject:@(t)];
     }
     _fade.colors = colors;
@@ -574,6 +574,8 @@ static const NSUInteger kFadeStops = 7;
 
 - (void)layoutSubviews {
     [super layoutSubviews];
+    self.backgroundColor = UIColor.clearColor;
+    self.opaque = NO;
     BOOL visible = SGFlag(SGRKeyNavbarBottomGradient, YES);
     _fade.hidden = !visible;
     _fade.opacity = visible ? 1 : 0;

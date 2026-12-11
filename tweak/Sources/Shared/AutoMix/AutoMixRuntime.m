@@ -21,7 +21,7 @@ static id get(id object, NSString *name) {
 
 static BOOL available(id preferences) {
     for (NSString *selector in @[@"audioAutomix", @"setAudioAutomix:", @"audioCrossfade", @"setAudioCrossfade:",
-                                 @"audioCrossfadeTime", @"setAudioCrossfadeTime:"]) {
+                                @"audioCrossfadeTime", @"setAudioCrossfadeTime:"]) {
         if (![preferences respondsToSelector:NSSelectorFromString(selector)]) return NO;
     }
     return YES;
@@ -88,15 +88,61 @@ static NSDictionary *metadata(id track) {
     return [value isKindOfClass:NSDictionary.class] ? value : @{};
 }
 
+static BOOL isRecentlyPlayedURI(NSString *uri, NSString *currentURI) {
+    if (!uri.length) return NO;
+    if (currentURI.length && [uri isEqualToString:currentURI]) return YES;
+    if (sg_lastTrackURI.length && [uri isEqualToString:sg_lastTrackURI]) return YES;
+    return NO;
+}
+
+static id pickUpcomingTrack(NSArray *tracks, NSString *currentURI, NSString *namedURI, BOOL preferFresh) {
+    if (![tracks isKindOfClass:NSArray.class] || !tracks.count) return nil;
+
+    BOOL useFresh = preferFresh && SGAutoMixAvoidRepeatsEnabled();
+
+    for (id item in tracks) {
+        NSString *itemURI = SGURIString(get(item, @"URI"));
+
+        if (![itemURI hasPrefix:@"spotify:track:"]) continue;
+        if (!SGAutoMixTrackAllowed(itemURI, get(item, @"provider"))) continue;
+
+        if (useFresh && isRecentlyPlayedURI(itemURI, currentURI)) continue;
+
+        if (namedURI.length && [itemURI isEqualToString:namedURI]) {
+            return item;
+        }
+
+        return item;
+    }
+
+    return nil;
+}
+
 static BOOL eligibleState(id state) {
+    if (!state) return NO;
+
     NSString *context = SGURIString(get(state, @"contextURI"));
     id track = get(state, @"track");
-    if (!SGAutoMixContextAllowed(context) || !SGAutoMixTrackAllowed(SGURIString(get(track, @"URI")), get(track, @"provider"))) return NO;
-    id future = get(state, @"future");
-    if ([future isKindOfClass:NSArray.class] && [future count]) {
-        id next = [future firstObject];
-        if (!SGAutoMixTrackAllowed(SGURIString(get(next, @"URI")), get(next, @"provider"))) return NO;
+    NSString *currentURI = SGURIString(get(track, @"URI"));
+
+    if (!SGAutoMixContextAllowed(context) ||
+        !SGAutoMixTrackAllowed(currentURI, get(track, @"provider"))) {
+        return NO;
     }
+
+    id future = get(state, @"future");
+
+    if ([future isKindOfClass:NSArray.class] && [future count]) {
+        id chosen = pickUpcomingTrack(
+            future,
+            currentURI,
+            nil,
+            SGAutoMixAvoidRepeatsEnabled()
+        );
+
+        if (!chosen) return NO;
+    }
+
     return YES;
 }
 
@@ -123,7 +169,7 @@ static void apply(void) {
     if (![signature isEqualToString:sg_applied]) {
         if (!snapshot()) {
             NSDictionary *saved = @{@"automix": @(readBool(sg_preferences, @"audioAutomix")),
-                @"crossfade": @(readBool(sg_preferences, @"audioCrossfade")), @"time": @(readTime(sg_preferences))};
+                                    @"crossfade": @(readBool(sg_preferences, @"audioCrossfade")), @"time": @(readTime(sg_preferences))};
             [NSUserDefaults.standardUserDefaults setObject:saved forKey:kSavedPreferences];
         }
         if (!writePreferences(beat, fade, time)) { setStatus(@"Spotify's playback preferences unavailable"); return; }
@@ -148,7 +194,7 @@ BOOL SGAutoMixApplyCurrentPlayback(void) {
     sg_applied = nil;
     apply();
     SGLog(@"automix: Apply enabled=%d state=%@ player=%@ preferences=%@ result=%@", SGAutoMixEnabled(),
-        NSStringFromClass([state class]), NSStringFromClass([sg_player class]), NSStringFromClass([sg_preferences class]), sg_status);
+          NSStringFromClass([state class]), NSStringFromClass([sg_player class]), NSStringFromClass([sg_preferences class]), sg_status);
     return SGAutoMixEnabled() && state && eligibleState(state) && available(sg_preferences) && sg_applied != nil;
 }
 
@@ -191,7 +237,6 @@ void SGAutoMixPlayerStateChanged(id state) {
         return;
     }
     sg_state = state;
-    // A track change reports the outgoing selection, not proof of an audible mix.
     if (SGAutoMixEnabled() && eligibleState(state)) {
         id track = get(state, @"track");
         NSString *uri = SGURIString(get(track, @"URI"));
@@ -202,13 +247,13 @@ void SGAutoMixPlayerStateChanged(id state) {
             NSDateFormatter *clock = [NSDateFormatter new];
             clock.dateFormat = @"HH:mm";
             sg_lastTransition = [NSString stringWithFormat:@"%@ · %@ · %@",
-                [clock stringFromDate:NSDate.date], engine,
-                title.length ? title : @"Song"];
+                                 [clock stringFromDate:NSDate.date], engine,
+                                 title.length ? title : @"Song"];
             [NSNotificationCenter.defaultCenter postNotificationName:SGAutoMixStatusDidChangeNotification object:nil];
         }
         sg_lastTrackURI = [uri copy];
         sg_lastEngine = SGAutoMixUsesBeatMatching() && SGAutoMixHasTransition(metadata(track)) ?
-            @"Spotify plan selected" : @"crossfade selected";
+                        @"Spotify plan selected" : @"crossfade selected";
     } else {
         sg_lastTrackURI = nil;
         sg_lastEngine = nil;
@@ -230,9 +275,6 @@ NSString *SGAutoMixLastTransition(void) {
     return sg_lastTransition;
 }
 
-// Spotify writes fade times in milliseconds on long songs and seconds on short ones. Decide the
-// unit once for the whole plan: judging each value alone turns a 100 s start + 5 s overlap into
-// 100 s..1,005 s.
 static double planScale(double start, double length, double duration) {
     if (duration > 0) return (start > duration || (length > duration && length > 12)) ? 1000.0 : 1.0;
     return (start > 3600.0 || length > 3600.0) ? 1000.0 : 1.0;
@@ -248,17 +290,15 @@ static double metadataNumber(NSDictionary *metadata, NSString *key) {
 }
 
 BOOL SGAutoMixMixWindow(double *outStart, double *outEnd, NSString **outNext) {
-    // The newest report, not the last one AutoMix applied: a skip or a queue edit can land between
-    // observer callbacks, and the pill must follow the song that is actually current.
     id state = SGPlayerState() ?: sg_state;
     if (!SGAutoMixEnabled() || !state || !eligibleState(state)) return NO;
-    NSDictionary *details = metadata(get(state, @"track"));
+    id currentTrack = get(state, @"track");
+    NSString *currentURI = SGURIString(get(currentTrack, @"URI"));
+    NSDictionary *details = metadata(currentTrack);
     SEL durationSelector = NSSelectorFromString(@"duration");
     double duration = [state respondsToSelector:durationSelector]
         ? ((double (*)(id, SEL))objc_msgSend)(state, durationSelector) : 0;
     if (!isfinite(duration) || duration < 0) duration = 0;
-    // apply()'s rule: Spotify's plan only when Smart blend supplied one; every other case is the
-    // configured crossfade over the song's end, so the pill and the sound always name one window.
     BOOL planned = SGAutoMixUsesBeatMatching() && SGAutoMixHasTransition(details);
     double start, length;
     if (planned) {
@@ -294,12 +334,11 @@ BOOL SGAutoMixMixWindow(double *outStart, double *outEnd, NSString **outNext) {
     id future = get(state, @"future");
     NSArray *tracks = [future isKindOfClass:NSArray.class] ? future : @[];
     id transition = details[@"automix.transition_uri"];
-    BOOL named = planned && [transition isKindOfClass:NSString.class];
-    for (id track in tracks) {
-        if (named && ![SGURIString(get(track, @"URI")) isEqualToString:transition]) continue;
-        id title = get(track, @"trackTitle");
+    NSString *namedURI = [transition isKindOfClass:NSString.class] ? transition : nil;
+    id chosen = pickUpcomingTrack(tracks, currentURI, namedURI, SGAutoMixAvoidRepeatsEnabled());
+    if (chosen) {
+        id title = get(chosen, @"trackTitle");
         if ([title isKindOfClass:NSString.class]) next = title;
-        break;   // the plan's own song, or the next one for the crossfade
     }
     if (outStart) *outStart = start;
     if (outEnd) *outEnd = MIN(start + length, duration > 0 ? duration : start + length);
@@ -319,7 +358,7 @@ NSString *SGAutoMixTransitionDetails(void) {
     [lines addObject:@"\nTransition metadata:"];
     NSUInteger before = lines.count;
     for (NSString *key in @[@"automix.mode", @"automix.transition_uri", @"audio.fade_overlap", @"audio.fade_out_start_time",
-                            @"audio.fade_out_duration", @"media.stop_position", @"audio.speed_automation"]) {
+                           @"audio.fade_out_duration", @"media.stop_position", @"audio.speed_automation"]) {
         id value = details[key];
         if ([value isKindOfClass:NSString.class] || [value isKindOfClass:NSNumber.class]) [lines addObject:[NSString stringWithFormat:@"%@: %@", key, value]];
     }
@@ -343,8 +382,6 @@ static NSString *contextURI(id context) {
     return nil;
 }
 
-// The request side, which nothing else reports on: whether Spotify was asked for a transition on a context
-// at all, and where it could not be, why. Once per context and reason -- a play request is rebuilt often.
 static void askedOnce(NSString *uri, NSString *what) {
     static NSMutableSet<NSString *> *logged;
     if (!logged) logged = [NSMutableSet set];

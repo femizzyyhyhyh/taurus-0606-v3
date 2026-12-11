@@ -1,4 +1,5 @@
 #import "Core/SGCore.h"
+#import "Core/SGUIMode.h"
 #import "Settings/SGModPage.h"
 #import "Settings/SGPageStyle.h"
 #import "Pages.h"
@@ -27,31 +28,66 @@
 #import "Redesigned/Player/Player.h"
 #import "Redesigned/Kit/SGRAccent.h"
 
-NSString *const SGRedesignedUIInfo = @"Taurus's redesigned look, leaning towards Apple Music's style. It is not compatible with the legacy look's settings.\n\nThe legacy look gives you more freedom, yet still looks like Spotify.";
+NSString *const SGRedesignedUIInfo = @"Switch between Spotify's original interface and Taurus's redesigned interface. Apple Music and MP3 Player styles are available in Appearance.";
 NSNotificationName const SGSidebarBadgeTextDidChangeNotification = @"spotifyglass.sidebarBadgeTextDidChange";
 
 static NSString *sidebarBadgeText(void) {
     NSString *text = [NSUserDefaults.standardUserDefaults stringForKey:SGKeySidebarBadgeText];
-    return text.length ? text : @"Taurus";
+    return text.length ? text : @"Taurus 2";
+}
+
+static void sg_reloadModPageViews(UIViewController *vc) {
+    if (!vc) return;
+    if ([vc respondsToSelector:@selector(refreshVisibility)]) {
+        [(SGModPage *)vc refreshVisibility];
+    }
+    if ([vc respondsToSelector:@selector(tableView)] && ((SGModPage *)vc).tableView) {
+        [((SGModPage *)vc).tableView reloadData];
+    }
+    for (UIView *sub in vc.view.subviews) {
+        if ([sub isKindOfClass:UICollectionView.class]) {
+            [(UICollectionView *)sub reloadData];
+        } else if ([sub isKindOfClass:UITableView.class]) {
+            [(UITableView *)sub reloadData];
+        }
+    }
 }
 
 static SGModRow *sidebarBadgeTextRow(void) {
+    __block __weak SGModPage *weakPage = nil;
     SGModRow *row = SGStatActionRow(@"Sidebar badge text", @"Change the text shown in Spotify's sidebar badge",
         ^NSString *{ return sidebarBadgeText(); }, ^{
             UIViewController *top = SGTopController();
+            for (UIViewController *vc = top; vc; vc = vc.parentViewController) {
+                if ([vc isKindOfClass:SGModPage.class]) {
+                    weakPage = (SGModPage *)vc;
+                    break;
+                }
+            }
             UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Sidebar badge text"
-                message:@"Leave the field empty to use Taurus." preferredStyle:UIAlertControllerStyleAlert];
+                message:@"Leave the field empty to use Taurus 2." preferredStyle:UIAlertControllerStyleAlert];
             [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
                 field.text = sidebarBadgeText();
+                field.placeholder = @"Taurus 2";
                 field.clearButtonMode = UITextFieldViewModeWhileEditing;
                 field.returnKeyType = UIReturnKeyDone;
             }];
             [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
             [alert addAction:[UIAlertAction actionWithTitle:@"Save" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-                NSString *text = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-                if (text.length) [NSUserDefaults.standardUserDefaults setObject:text forKey:SGKeySidebarBadgeText];
-                else [NSUserDefaults.standardUserDefaults removeObjectForKey:SGKeySidebarBadgeText];
-                [NSNotificationCenter.defaultCenter postNotificationName:SGSidebarBadgeTextDidChangeNotification object:nil];
+                NSString *raw = alert.textFields.firstObject.text ?: @"";
+                NSString *text = [raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+                NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+                if (text.length) {
+                    [defaults setObject:text forKey:SGKeySidebarBadgeText];
+                } else {
+                    [defaults removeObjectForKey:SGKeySidebarBadgeText];
+                }
+                [defaults synchronize];
+                [NSNotificationCenter.defaultCenter postNotificationName:SGSidebarBadgeTextDidChangeNotification object:text];
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    sg_reloadModPageViews(weakPage);
+                    sg_reloadModPageViews(SGTopController());
+                });
             }]];
             [top presentViewController:alert animated:YES completion:nil];
         });
@@ -61,6 +97,7 @@ static SGModRow *sidebarBadgeTextRow(void) {
 
 void SGSetRedesignedUI(BOOL on) {
     SGSetEnabled(SGKeyRedesign, on);
+    SGSetInt(SGKeyAppearanceMode, on ? SGAppearanceModeAppleMusic : SGAppearanceModeClassic);
 }
 
 static void offerRestart(BOOL on) {
@@ -85,30 +122,34 @@ static SGModRow *unavailableRow(void) {
 
 UIViewController *SGAppearanceSettingsPage(void) {
     NSMutableArray<SGModRow *> *rows = [NSMutableArray array];
+    NSArray<NSString *> *choices = SGRedesignAvailable() ? @[@"Classic Spotify", @"Apple Music"] : @[@"Classic Spotify"];
+    SGModRow *mode = SGMenuRow(@"Spotify appearance", choices, ^NSString *{
+        NSInteger selected = SGAppearanceModeStored();
+        if (selected < 0 || selected >= (NSInteger)choices.count) selected = 0;
+        return choices[(NSUInteger)selected];
+    }, ^(NSInteger index) {
+        SGAppearanceMode selected = (SGAppearanceMode)MAX(0, MIN((NSInteger)SGAppearanceModeAppleMusic, index));
+        if (!SGRedesignAvailable()) selected = SGAppearanceModeClassic;
+        SGSetInt(SGKeyAppearanceMode, selected);
+        SGSetEnabled(SGKeyRedesign, selected != SGAppearanceModeClassic);
+        offerRestart(selected != SGAppearanceModeClassic);
+    });
+    mode.info = @"Classic keeps Spotify's original interface. Apple Music uses Taurus's redesigned interface. MP3 Player is temporarily unavailable while its interface is being completed. Changes apply after restarting Spotify.";
+    [rows addObject:SGWithSymbol(mode, @"paintbrush.pointed")];
     if (!SGRedesignAvailable()) {
         [rows addObject:unavailableRow()];
         [rows addObjectsFromArray:SGNativeAppearanceRows()];
+    } else if (SGAppearanceModeStored() == SGAppearanceModeClassic) {
+        [rows addObjectsFromArray:SGNativeAppearanceRows()];
     } else {
-        SGModRow *redesign = SGOptionRow(@"Redesigned UI", nil, SGKeyRedesign);
-        redesign.glows = YES;
-        redesign.info = SGRedesignedUIInfo;
-        redesign.changed = ^(BOOL on) {
-            SGSetRedesignedUI(on);
-            offerRestart(on);
-        };
-        [rows addObject:SGWithSymbol(redesign, @"sparkles")];
-        if (SGRedesignedUIStored()) {
-            [rows addObjectsFromArray:SGRAppearanceRows()];
-            [rows addObject:SGRHomeStyleRow()];
-            [rows addObject:SGRHomeTopPicksRow()];
-            [rows addObjectsFromArray:SGRHomeGradientRows()];
-        } else {
-            [rows addObjectsFromArray:SGNativeAppearanceRows()];
-        }
-        [rows addObjectsFromArray:SGAppFontRows()];
+        [rows addObjectsFromArray:SGRAppearanceRows()];
+        [rows addObject:SGRHomeStyleRow()];
+        [rows addObject:SGRHomeTopPicksRow()];
+        [rows addObjectsFromArray:SGRHomeGradientRows()];
     }
+    if (SGRedesignAvailable()) [rows addObjectsFromArray:SGAppFontRows()];
     [rows addObject:sidebarBadgeTextRow()];
-    SGModSection *section = SGNotedSection(nil, rows, @"Some changes apply after you restart Spotify.");
+    SGModSection *section = SGNotedSection(nil, rows, @"Appearance changes require a Spotify restart.");
     return [[SGModPage alloc] initWithTitle:@"Appearance" intro:nil sections:@[section] footer:nil];
 }
 

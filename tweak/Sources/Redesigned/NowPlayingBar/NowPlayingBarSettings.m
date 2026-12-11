@@ -18,8 +18,13 @@ UIViewController *SGRNowPlayingBarSettingsPage(void) {
 // the tabs as the page scrolls (the Apple Music style transition the section's footer describes).
 NSArray<SGModRow *> *SGRNowPlayingBarRows(void) {
     SGModRow *roundedArtwork = SGOptionRow(@"Rounded-square album art", @"Use rounded corners instead of a circle",
-                                            SGRKeyNowPlayingRoundedArtwork);
+                                         SGRKeyNowPlayingRoundedArtwork);
     roundedArtwork.changed = ^(BOOL on) { SGRNowPlayingBarRefresh(); };
+
+    SGModRow *showProgress = SGOptionRow(@"Show progress bar", @"Show the progress line along the bottom of the mini player",
+                                         SGRKeyNowPlayingProgressEnabled);
+    showProgress.changed = ^(BOOL on) { SGRNowPlayingBarRefresh(); };
+
     SGModRow *progressThickness = SGSliderRow(@"Progress bar thickness", nil, 0, 5, 0.25,
         ^double {
             NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
@@ -31,8 +36,10 @@ NSArray<SGModRow *> *SGRNowPlayingBarRows(void) {
             SGRNowPlayingBarRefresh();
         },
         ^NSString *(double value) { return [NSString stringWithFormat:@"%.2g pt", value]; });
+
     return @[
         roundedArtwork,
+        showProgress,
         progressThickness,
         SGFlagRow(@"Mini player transition animations", @"ios-feature-nowplaying.miniplayer_transition_animations"),
     ];

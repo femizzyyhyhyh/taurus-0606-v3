@@ -101,7 +101,12 @@ static SGRHomeKind kindOf(UIView *content, NSString **rootName) {
     if (shelf && [root isKindOfClass:shelf]) return SGRHomeKindKeep;
     if ([root isKindOfClass:UICollectionView.class]) return gridKind((UICollectionView *)root);
     if ([root isKindOfClass:UIStackView.class]) return stackKind((UIStackView *)root);
-    if ([NSStringFromClass(root.class) containsString:@"MediumCardAnimatingLayout"]) return SGRHomeKindDrop;
+    if ([NSStringFromClass(root.class) containsString:@"MediumCardAnimatingLayout"]) {
+        // Spotify reuses this root for Following's Latest releases shelf. Its heading is not
+        // consistently inside the section cell, so text-based detection can collapse the music feed.
+        // Preserve medium-density sections rather than risking an empty Following feed.
+        return SGRHomeKindKeep;
+    }
     return SGRHomeKindPending;
 }
 

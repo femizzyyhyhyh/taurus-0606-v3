@@ -26,14 +26,20 @@ static _Atomic uint32_t sg_capFill;
 static _Atomic int sg_capState;
 static uint64_t sg_capStart, sg_capEpoch, sg_capNext;
 static AudioUnit sg_capUnit;
-static double sg_capRate;
+static double sg_capRate, sg_capSeconds;
 
 static void capture(AudioUnit output, uint64_t epoch, double sourceFrame, double rate, UInt32 frames, AudioBufferList *data) {
     if (atomic_load(&sg_capState) != kArmed) return;
     const float *l = data->mBuffers[0].mData, *r = data->mBuffers[1].mData;
     uint32_t fill = atomic_load(&sg_capFill);
     if (fill && ((uint64_t)sourceFrame != sg_capNext || epoch != sg_capEpoch || output != sg_capUnit)) fill = 0;
-    if (!fill) { sg_capStart = (uint64_t)sourceFrame; sg_capEpoch = epoch; sg_capUnit = output; sg_capRate = rate; }
+    if (!fill) {
+        sg_capStart = (uint64_t)sourceFrame;
+        sg_capEpoch = epoch;
+        sg_capUnit = output;
+        sg_capRate = rate;
+        sg_capLength = (uint32_t)(sg_capSeconds * MIN(rate, 192000.0));
+    }
     UInt32 n = MIN(frames, sg_capLength - fill);
     for (UInt32 i = 0; i < n; i++) sg_cap[fill + i] = 0.5f * (l[i] + r[i]);
     sg_capNext = (uint64_t)sourceFrame + frames;
@@ -270,10 +276,11 @@ static uint64_t search(uint64_t from, uint64_t to, float *score, float *gain) {
 // Records `seconds` of Spotify's sound in one unbroken run; NO after the timeout.
 static BOOL record(double seconds, NSString **error) {
     static float *storage;
-    if (!storage) storage = malloc((size_t)(kAnchorSeconds * 96000) * sizeof(float));
+    if (!storage) storage = malloc((size_t)(kAnchorSeconds * 192000) * sizeof(float));
     sg_cap = storage;
     atomic_store(&sg_capState, kIdle);
-    sg_capLength = (uint32_t)(MIN(seconds, kAnchorSeconds) * MIN(sg_capRate > 0 ? sg_capRate : 44100, 96000));
+    sg_capSeconds = MIN(seconds, kAnchorSeconds);
+    sg_capLength = 0;
     atomic_store(&sg_capFill, 0);
     atomic_store(&sg_capState, kArmed);
     for (int i = 0; i < (int)(seconds * 20) + 60 && atomic_load(&sg_capState) != kFull; i++) usleep(50000);

@@ -1,4 +1,3 @@
-// The saved composition of the redesign's bar, as NSUserDefaults property lists, apart from the native look's.
 #import "Navbar.h"
 #import "Shared/Navigation/Links.h"
 
@@ -14,7 +13,6 @@ static NSString *const kNavbarLayout = @"spotifyglass.redesign.navbar.layout";
 static NSString *const kNavbarStock = @"spotifyglass.redesign.navbar.stock";
 static NSString *const kNavbarRemovedStock = @"spotifyglass.redesign.navbar.removedStock";
 
-// Only property list types go in, so a corrupt read cannot be anything but an array of dictionaries.
 static NSArray *listOfKind(NSString *key, Class kind) {
     NSArray *list = [NSUserDefaults.standardUserDefaults arrayForKey:key];
     for (id item in list) if (![item isKindOfClass:kind]) return @[];
@@ -93,6 +91,8 @@ void SGRSetNavbarRemovedStock(NSArray<NSString *> *stock) {
 
 NSURL *SGRNavbarTabURL(NSString *uri) {
     NSURL *url = SGSpotifyURIFromText(uri);
-    if ([url.absoluteString isEqualToString:@"spotify:collection:playlists"]) return [NSURL URLWithString:@"spotify:playlists"];
+    NSString *abs = url.absoluteString;
+    if ([abs isEqualToString:@"spotify:collection:playlists"]) return [NSURL URLWithString:@"spotify:playlists"];
+    if ([abs isEqualToString:@"spotify:new-releases"]) return [NSURL URLWithString:@"taurus:new-releases"];
     return url;
 }

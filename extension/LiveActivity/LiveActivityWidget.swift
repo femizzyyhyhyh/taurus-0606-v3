@@ -19,6 +19,7 @@ private typealias Tab = SGLyricsAttributes.Tab
 struct SGLiveActivityBundle: WidgetBundle {
     var body: some Widget {
         SGLyricsLiveActivity()
+        SGLyricsHomeWidget()
     }
 }
 
@@ -409,5 +410,90 @@ private struct TimerPage: View {
             }
         }
         .invalidatableContent()
+    }
+}
+
+
+// Home-screen companion. It reads the current Live Activity's published lyric state,
+// so it does not need a second copy of playback data or an App Group container.
+private struct SGLyricsHomeEntry: TimelineEntry {
+    let date: Date
+    let title: String
+    let artist: String
+    let line: String
+    let nextLine: String
+    let isPlaying: Bool
+}
+
+private struct SGLyricsHomeProvider: TimelineProvider {
+    func placeholder(in context: Context) -> SGLyricsHomeEntry {
+        SGLyricsHomeEntry(date: .now, title: "Now Playing", artist: "Taurus", line: "Lyrics appear here", nextLine: "", isPlaying: true)
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (SGLyricsHomeEntry) -> Void) {
+        completion(currentEntry())
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<SGLyricsHomeEntry>) -> Void) {
+        let entry = currentEntry()
+        completion(Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(60))))
+    }
+
+    private func currentEntry() -> SGLyricsHomeEntry {
+        let activity = Activity<SGLyricsAttributes>.activities.first
+        let state = activity?.content.state
+        return SGLyricsHomeEntry(
+            date: .now,
+            title: state?.title ?? "Nothing playing",
+            artist: state?.artist ?? "Start music in Spotify",
+            line: state?.line ?? "Your lyrics will appear here",
+            nextLine: state?.nextLine ?? "",
+            isPlaying: !(state?.paused ?? true)
+        )
+    }
+}
+
+private struct SGLyricsHomeView: View {
+    let entry: SGLyricsHomeEntry
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Image(systemName: entry.isPlaying ? "waveform" : "pause.fill")
+                    .foregroundStyle(green)
+                Text(entry.title)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+            }
+            Text(entry.line)
+                .font(.headline.weight(.bold))
+                .lineLimit(3)
+                .minimumScaleFactor(0.75)
+            if !entry.nextLine.isEmpty {
+                Text(entry.nextLine)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 0)
+            Text(entry.artist)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .padding()
+        .containerBackground(Color.black.opacity(0.88), for: .widget)
+        .widgetURL(URL(string: "spotify:"))
+    }
+}
+
+private struct SGLyricsHomeWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "com.spotifyglass.lyrics-home-widget", provider: SGLyricsHomeProvider()) { entry in
+            SGLyricsHomeView(entry: entry)
+        }
+        .configurationDisplayName("Taurus Lyrics")
+        .description("Requires Taurus Live Activity to be enabled; shows a periodically refreshed lyric snapshot.")
+        .supportedFamilies([.systemSmall, .systemMedium])
     }
 }

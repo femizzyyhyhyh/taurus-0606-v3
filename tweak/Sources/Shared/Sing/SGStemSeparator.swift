@@ -20,9 +20,10 @@ enum SGStemShape {
 @available(iOS 18.0, macOS 27.0, *)
 actor SGStemSeparator {
     let windowFrames = SGStemShape.windowFrames
-    private let cpu: MLModel
-    private var neural: MLModel?         // nil when it could not be loaded; the CPU model then does everything
-    private var neuralFailed = false     // a Neural Engine prediction failed since Spotify was last inactive
+    private let modelURL: URL
+    private var cpu: MLModel?             // Loaded only if Neural Engine acceleration is unavailable
+    private var neural: MLModel?
+    private var neuralFailed = false      // A Neural Engine prediction failed since Spotify was last inactive
     private var lastAccelerated: Bool?
     private let dsp: SGStemSpectralDSP
     private let tensor: MLMultiArray
@@ -31,12 +32,32 @@ actor SGStemSeparator {
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
     init(modelURL: URL) async throws {
-        let cpuOnly = MLModelConfiguration()
-        cpuOnly.computeUnits = .cpuOnly
-        let cpu = try await MLModel.load(contentsOf: modelURL, configuration: cpuOnly)
-        try Task.checkCancellation()
+        self.modelURL = modelURL
+        let accelerated = MLModelConfiguration()
+        accelerated.computeUnits = .cpuAndNeuralEngine
+        let loadedNeural: MLModel?
+        do {
+            loadedNeural = try await MLModel.load(contentsOf: modelURL, configuration: accelerated)
+        } catch {
+            try Task.checkCancellation()
+            loadedNeural = nil
+            NSLog("[spotifyglass] Sing Neural Engine acceleration unavailable: %@", String(describing: error))
+        }
+
+        let modelForDescription: MLModel
+        if let loadedNeural {
+            modelForDescription = loadedNeural
+        } else {
+            let cpuOnly = MLModelConfiguration()
+            cpuOnly.computeUnits = .cpuOnly
+            let loadedCPU = try await MLModel.load(contentsOf: modelURL, configuration: cpuOnly)
+            try Task.checkCancellation()
+            self.cpu = loadedCPU
+            modelForDescription = loadedCPU
+        }
+
         let shape = SGStemShape.spectrum.map(NSNumber.init(value:))
-        let description = cpu.modelDescription
+        let description = modelForDescription.modelDescription
         guard description.stateDescriptionsByName.isEmpty,
               description.inputDescriptionsByName.count == 1, description.outputDescriptionsByName.count == 1,
               let input = description.inputDescriptionsByName["spectrum"]?.multiArrayConstraint,
@@ -49,16 +70,8 @@ actor SGStemSeparator {
         guard tensor.strides.map(\.intValue) == Self.strides else { throw SGStemError.invalidInput }
         self.tensor = tensor
         self.provider = try MLDictionaryFeatureProvider(dictionary: ["spectrum": tensor])
-        self.cpu = cpu
+        self.neural = loadedNeural
         self.dsp = try SGStemSpectralDSP()
-        let accelerated = MLModelConfiguration()
-        accelerated.computeUnits = .cpuAndNeuralEngine
-        // Without the Neural Engine copy the CPU model still does the work, only more slowly in the foreground.
-        do { self.neural = try await MLModel.load(contentsOf: modelURL, configuration: accelerated) }
-        catch {
-            try Task.checkCancellation()
-            NSLog("[spotifyglass] Sing Neural Engine acceleration unavailable: %@", String(describing: error))
-        }
     }
 
     // A packed row-major tensor: what encode writes and decode reads.
@@ -68,8 +81,13 @@ actor SGStemSeparator {
 
     func warmUp() async throws {
         try encode([Float](repeating: 0, count: windowFrames * 2))
-        _ = try predict(accelerated: false)
-        if neural != nil, await foreground() { _ = try predict(accelerated: true) }
+        // On supported iPhones, warm the Neural Engine first. Running a full CPU inference before
+        // the accelerated one delayed readiness and needlessly duplicated the model's memory.
+        if neural != nil, await foreground() {
+            _ = try await predict(accelerated: true)
+        } else {
+            _ = try await predict(accelerated: false)
+        }
     }
 
     func vocals(for pcm: [Float]) async throws -> [Float] {
@@ -85,7 +103,7 @@ actor SGStemSeparator {
             NSLog("[spotifyglass] Sing Core ML compute policy: %@", accelerated ? "foreground CPU/Neural Engine" : "CPU only")
             lastAccelerated = accelerated
         }
-        return try predict(accelerated: accelerated)
+        return try await predict(accelerated: accelerated)
     }
 
     private func acquire() async {
@@ -111,18 +129,30 @@ actor SGStemSeparator {
             start: tensor.dataPointer.assumingMemoryBound(to: Float.self), count: tensor.count))
     }
 
-    private func predict(accelerated: Bool) throws -> [Float] {
+    private func cpuModel() async throws -> MLModel {
+        if let cpu { return cpu }
+        let cpuOnly = MLModelConfiguration()
+        cpuOnly.computeUnits = .cpuOnly
+        let loaded = try await MLModel.load(contentsOf: modelURL, configuration: cpuOnly)
+        try Task.checkCancellation()
+        cpu = loaded
+        return loaded
+    }
+
+    private func predict(accelerated: Bool) async throws -> [Float] {
         try Task.checkCancellation()
         let result: MLFeatureProvider
         if accelerated, let neural {
-            do { result = try neural.prediction(from: provider) }
+            do { result = try await neural.prediction(from: provider) }
             catch {
                 try Task.checkCancellation()
                 neuralFailed = true
                 NSLog("[spotifyglass] Sing using CPU after Neural Engine prediction failed: %@", String(describing: error))
-                result = try cpu.prediction(from: provider)
+                result = try await cpuModel().prediction(from: provider)
             }
-        } else { result = try cpu.prediction(from: provider) }
+        } else {
+            result = try await cpuModel().prediction(from: provider)
+        }
         try Task.checkCancellation()
         guard let output = result.featureValue(for: "vocals_spectrum")?.multiArrayValue,
               output.shape.map(\.intValue) == SGStemShape.spectrum,

@@ -9,6 +9,12 @@
 // Long enough to get the AirPods' attention and make a slow double nod.
 static const double kTrySeconds = 6;
 
+static SGModRow *coloredSymbolRow(SGModRow *row, NSString *symbol, UIColor *color) {
+    SGModRow *r = SGWithSymbol(row, symbol);
+    if (color) r.color = color;
+    return r;
+}
+
 // SGHeadAction's names, in its order.
 static NSArray<NSString *> *actionNames(void) {
     return @[@"Nothing", @"Back 15 seconds", @"Forward 15 seconds", @"Play or pause", @"Next track", @"Previous track",
@@ -56,18 +62,21 @@ static SGModRow *actionRow(NSString *title, SGHeadGesture gesture) {
 }
 
 UIViewController *SGHeadGesturesSettingsPage(void) {
+    UIColor *airpodsBlue = [UIColor colorWithRed:0.22 green:0.60 blue:1.0 alpha:1.0];
+    UIColor *nodCyan = [UIColor colorWithRed:0.06 green:0.78 blue:0.84 alpha:1.0];
+    UIColor *shakeViolet = [UIColor colorWithRed:0.55 green:0.36 blue:0.98 alpha:1.0];
+
     SGModRow *toggle = SGOptionRow(@"AirPods gestures", @"Nod twice or shake your head to control the music", SGKeyHeadGestures);
     toggle.changed = ^(BOOL on) { SGHeadGesturesSettingsChanged(); };
 
-    SGModRow *nodAction = SGWithSymbol(actionRow(@"Double nod", SGHeadGestureDoubleNod), @"arrow.up.and.down");
-    SGModRow *shakeAction = SGWithSymbol(actionRow(@"Shake", SGHeadGestureShake), @"arrow.left.and.right");
+    SGModRow *nodAction = coloredSymbolRow(actionRow(@"Double nod", SGHeadGestureDoubleNod), @"arrow.up.and.down", nodCyan);
+    SGModRow *shakeAction = coloredSymbolRow(actionRow(@"Shake", SGHeadGestureShake), @"arrow.left.and.right", shakeViolet);
 
     __block __weak SGModPage *page;
     SGModRow *teach = SGStatActionRow(@"Teach your gestures", @"Five of each, one after each tone", ^NSString *{ return learnedValue(); }, ^{
         if (!headTracking()) return;
         SGPresentHeadGesturesTeaching(page, ^{ [page refreshVisibility]; });
     });
-
     SGModRow *sensitivity = SGSliderRow(@"Sensitivity", @"Higher counts a smaller move",
         SGHeadSensitivityMin, SGHeadSensitivityMax, SGHeadSensitivityStep,
         ^double { return MAX(SGHeadSensitivityMin, MIN(SGHeadSensitivityMax, SGInt(SGKeyHeadSensitivity, 100))); },
@@ -104,7 +113,7 @@ UIViewController *SGHeadGesturesSettingsPage(void) {
     for (SGModRow *row in @[nodAction, shakeAction, teach, sensitivity, tryRow, forgetRow]) row.waitsOn = SGKeyHeadGestures;
 
     SGModPage *shown = [[SGModPage alloc] initWithTitle:@"AirPods gestures" intro:nil sections:@[
-        SGSection(nil, @[SGWithSymbol(toggle, @"airpods.pro")]),
+        SGSection(nil, @[coloredSymbolRow(toggle, @"airpods.pro", airpodsBlue)]),
         SGNotedSection(@"Gestures", @[nodAction, shakeAction],
             @"They work while Spotify plays through headphones that track head motion: AirPods Pro, AirPods 3 or later, "
             "AirPods Max and some Beats. Set to Play or pause, they listen with a song paused too. A tone in the music "

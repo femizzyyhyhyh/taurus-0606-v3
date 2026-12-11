@@ -144,7 +144,9 @@ static UIButton *glassButton(NSString *title) {
     UIImageView *_hero;
     SGLookCard *_redesigned, *_legacy;
     UIView *_beta;
-    UIButton *_primary;
+    UILabel *_creditText, *_betaText, *_pageLabel, *_heading;
+    UIButton *_primary, *_back;
+    NSInteger _page;
 }
 
 - (instancetype)init {
@@ -188,11 +190,11 @@ static UIButton *glassButton(NSString *title) {
     [strip addSubview:halo];
 
     BOOL glass = SGRedesignAvailable();
-    UILabel *heading = [UILabel new];
-    heading.text = glass ? @"Pick your look." : @"Your look.";
-    heading.font = [UIFont systemFontOfSize:30 weight:UIFontWeightBold];
-    heading.textColor = UIColor.whiteColor;
-    heading.numberOfLines = 0;
+    _heading = [UILabel new];
+    _heading.text = glass ? @"Pick your look." : @"Your look.";
+    _heading.font = [UIFont systemFontOfSize:30 weight:UIFontWeightBold];
+    _heading.textColor = UIColor.whiteColor;
+    _heading.numberOfLines = 0;
 
     _redesigned = [[SGLookCard alloc] initWithSymbol:@"sparkles" title:@"Redesigned" subtitle:@"Looks like Apple Music. Better lyrics, Live Activity."];
     _legacy = [[SGLookCard alloc] initWithSymbol:@"slider.horizontal.3" title:@"Legacy" subtitle:@"More options, still looks like Spotify."];
@@ -208,12 +210,26 @@ static UIButton *glassButton(NSString *title) {
     _beta = [self betaNote];
     _beta.hidden = !redesign;
 
-    UIStackView *column = [[UIStackView alloc] initWithArrangedSubviews:@[strip, heading, _redesigned, _legacy, _beta]];
+    _creditText = [UILabel new];
+    _creditText.text = @"Taurus is built on years of creativity, experimentation, and shared work across the Spotify tweak community.\n\nA special thank-you to Natasha and Itzehoerisback for the work, ideas, research, and tweaks that helped make projects like this possible. Their contributions deserve recognition.\n\nThank you as well to the many other developers whose open-source work, discoveries, tools, and technical write-ups helped move the community forward. Some ideas in Taurus build on techniques that were shared publicly by other creators.\n\nWe also appreciate everyone who tests new builds, reports bugs, shares feedback, and helps make the experience better. This project would not be where it is without the people who came before it and the people helping improve it now. Please support and credit the original creators whenever their work is used.";
+    _creditText.font = [UIFont systemFontOfSize:15];
+    _creditText.textColor = [UIColor colorWithWhite:1 alpha:0.88];
+    _creditText.numberOfLines = 0;
+
+    _betaText = [UILabel new];
+    _betaText.text = @"Taurus is currently in beta, which means it is still being actively developed and tested. You should expect bugs, visual glitches, unfinished features, occasional crashes, and behavior that may change between updates. Some features may not work correctly on every iOS version or Spotify version.\n\nPerformance can vary depending on your device, available memory, network connection, and the version of Spotify you are using. If something looks wrong or stops working, try restarting Spotify first. Please report reproducible issues with the steps that caused them and include relevant logs or screenshots when possible.\n\nPlease keep Taurus updated and understand that features may be changed, temporarily disabled, or removed while issues are being fixed. Back up anything important before testing experimental features. By continuing, you acknowledge that this is beta software and that occasional problems are part of the testing process. Thank you for helping us improve it.";
+    _betaText.font = [UIFont systemFontOfSize:15];
+    _betaText.textColor = [UIColor colorWithWhite:1 alpha:0.88];
+    _betaText.numberOfLines = 0;
+
+    UIStackView *column = [[UIStackView alloc] initWithArrangedSubviews:@[strip, _heading, _redesigned, _legacy, _beta, _creditText, _betaText]];
     column.axis = UILayoutConstraintAxisVertical;
     column.spacing = 12;
     [column setCustomSpacing:28 afterView:strip];
-    [column setCustomSpacing:24 afterView:heading];
+    [column setCustomSpacing:24 afterView:_heading];
     column.translatesAutoresizingMaskIntoConstraints = NO;
+    _creditText.hidden = YES;
+    _betaText.hidden = YES;
 
     UIScrollView *scroll = [UIScrollView new];
     scroll.alwaysBounceVertical = YES;
@@ -222,16 +238,23 @@ static UIButton *glassButton(NSString *title) {
     [scroll addSubview:column];
     [self.view addSubview:scroll];
 
-    _primary = glassButton(@"Start listening");
-    [_primary addTarget:self action:@selector(finish) forControlEvents:UIControlEventTouchUpInside];
-    UILabel *footer = [UILabel new];
-    footer.text = @"Hold Home to open settings.";
-    footer.font = [UIFont systemFontOfSize:13];
-    footer.textColor = SGGrey();
-    footer.textAlignment = NSTextAlignmentCenter;
-    footer.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.view addSubview:_primary];
-    [self.view addSubview:footer];
+    _back = glassButton(@"Back");
+    [_back addTarget:self action:@selector(previousPage) forControlEvents:UIControlEventTouchUpInside];
+    _primary = glassButton(@"Continue");
+    [_primary addTarget:self action:@selector(nextPage) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *navigation = [[UIStackView alloc] initWithArrangedSubviews:@[_back, _primary]];
+    navigation.axis = UILayoutConstraintAxisHorizontal;
+    navigation.spacing = 12;
+    navigation.distribution = UIStackViewDistributionFillEqually;
+    navigation.translatesAutoresizingMaskIntoConstraints = NO;
+    _pageLabel = [UILabel new];
+    _pageLabel.text = @"PAGE 1 OF 3";
+    _pageLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+    _pageLabel.textColor = SGGrey();
+    _pageLabel.textAlignment = NSTextAlignmentCenter;
+    _pageLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:navigation];
+    [self.view addSubview:_pageLabel];
 
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
     UILayoutGuide *frame = scroll.frameLayoutGuide, *content = scroll.contentLayoutGuide;
@@ -239,7 +262,7 @@ static UIButton *glassButton(NSString *title) {
         [scroll.topAnchor constraintEqualToAnchor:safe.topAnchor],
         [scroll.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [scroll.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [scroll.bottomAnchor constraintEqualToAnchor:_primary.topAnchor constant:-12],
+        [scroll.bottomAnchor constraintEqualToAnchor:navigation.topAnchor constant:-14],
         [column.topAnchor constraintEqualToAnchor:content.topAnchor constant:48],
         [column.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-24],
         [column.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:kMargin],
@@ -252,14 +275,15 @@ static UIButton *glassButton(NSString *title) {
         [halo.heightAnchor constraintEqualToConstant:88],
         [_hero.centerXAnchor constraintEqualToAnchor:halo.centerXAnchor],
         [_hero.centerYAnchor constraintEqualToAnchor:halo.centerYAnchor],
-        [_primary.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:kMargin],
-        [_primary.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-kMargin],
-        [_primary.bottomAnchor constraintEqualToAnchor:footer.topAnchor constant:-12],
-        [footer.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:kMargin],
-        [footer.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-kMargin],
-        [footer.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-8],
+        [navigation.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:kMargin],
+        [navigation.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-kMargin],
+        [navigation.bottomAnchor constraintEqualToAnchor:_pageLabel.topAnchor constant:-10],
+        [_pageLabel.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:kMargin],
+        [_pageLabel.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-kMargin],
+        [_pageLabel.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-8],
     ]];
-    [self refresh];
+    _page = 0;
+    [self updatePage];
 }
 
 // iOS 16 has no symbol effects and skips the bounce.
@@ -287,20 +311,61 @@ static UIButton *glassButton(NSString *title) {
     return _redesigned.selected != SGRedesignedUI();
 }
 
-- (void)refresh {
+- (void)updatePage {
+    _redesigned.hidden = _page != 0;
+    _legacy.hidden = _page != 0;
+    _beta.hidden = _page != 0 || !_redesigned.selected;
+    _creditText.hidden = _page != 1;
+    _betaText.hidden = _page != 2;
+    _heading.text = _page == 0 ? (SGRedesignAvailable() ? @"Pick your look." : @"Your look.") : (_page == 1 ? @"Giving credit where it is due." : @"A beta, not a finished product.");
+    _back.hidden = _page == 0;
+    _pageLabel.text = [NSString stringWithFormat:@"PAGE %ld OF 3", (long)_page + 1];
+    NSString *title = _page < 2 ? @"Continue" : (self.needsRestart ? @"Restart Spotify" : @"Finish");
     UIButtonConfiguration *config = _primary.configuration;
-    NSString *title = self.needsRestart ? @"Restart Spotify" : @"Start listening";
     config.attributedTitle = [[NSAttributedString alloc] initWithString:title attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold]}];
     _primary.configuration = config;
+    [self.view layoutIfNeeded];
+}
+
+- (void)refresh {
+    [self updatePage];
+}
+
+- (void)nextPage {
+    if (_page < 2) {
+        _page++;
+        [self updatePage];
+        return;
+    }
+    [self finish];
+}
+
+- (void)previousPage {
+    if (_page > 0) {
+        _page--;
+        [self updatePage];
+    }
 }
 
 - (void)finish {
+    BOOL restartRequired = self.needsRestart;
     SGSetEnabled(SGKeyOnboardingSeen, YES);
     SGSetRedesignedUI(_redesigned.selected);
-    if (self.needsRestart) {
-        SGRestartSpotify();
+
+    if (restartRequired) {
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Your look is saved"
+            message:@"Spotify needs to restart before the new appearance can take effect. You can restart now or keep using Spotify and restart later."
+            preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Later" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
+            [self dismissViewControllerAnimated:YES completion:^{ SGShowSigningFixIfPending(); }];
+        }]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Restart now" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            SGRestartSpotify();
+        }]];
+        [self presentViewController:alert animated:YES completion:nil];
         return;
     }
+
     [self dismissViewControllerAnimated:YES completion:^{ SGShowSigningFixIfPending(); }];
 }
 

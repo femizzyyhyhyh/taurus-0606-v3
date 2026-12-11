@@ -29,6 +29,7 @@ bool SGTimePitchProcess(SGTimePitch *unit, float *const *channels, UInt32 frames
 
 UInt32 SGTimePitchUnderruns(const SGTimePitch *unit);
 UInt32 SGTimePitchFailures(const SGTimePitch *unit);
+int SGTimePitchLastError(const SGTimePitch *unit);
 double SGTimePitchLatency(const SGTimePitch *unit);
 UInt32 SGTimePitchLargestPull(const SGTimePitch *unit);
 uint64_t SGTimePitchConsumed(const SGTimePitch *unit);

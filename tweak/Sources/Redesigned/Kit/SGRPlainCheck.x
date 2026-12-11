@@ -7,6 +7,7 @@
 // the Kit's stands in its place; not saved, Spotify's plus shows as it is.
 #import <objc/runtime.h>
 #import "Core/SGCore.h"
+#import "Core/SGUIMode.h"
 #import "SGRKit.h"
 #define SGRKeyPlainCheck @"spotifyglass.redesign.plaincheck"
 
@@ -37,6 +38,9 @@ static UIView *animationIn(UIButton *button) {
 }
 
 static void showState(UIButton *button) {
+    // Apple Music mode draws its own favorite star in the player. Never layer the
+    // optional Taurus plain-checkmark treatment over that control.
+    if (SGAppearanceModeStored() == SGAppearanceModeAppleMusic) return;
     UIView *animation = animationIn(button);
     if (!animation) return;
     UIImageView *check = objc_getAssociatedObject(button, &kCheckKey);

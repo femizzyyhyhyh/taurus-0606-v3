@@ -24,7 +24,7 @@ static const NSUInteger kSeenTracks = 200;
 // in a row up to the most: soon enough for the song still playing, not so soon that a busy server is pressed.
 static const NSTimeInterval kRetryPause = 10, kRetryPauseMost = 60;
 // What spclient needs from a request to answer it as the signed-in app.
-static NSString *const kSpclientHeaders[] = {@"authorization", @"client-token", @"app-platform", @"spotify-app-version", @"user-agent", @"accept-language"};
+static NSString *const kSpclientHeaders[] = {@"authorization", @"client-token", @"app-platform", @"spotify-app-version", @"user-agent", @"accept-language", @"spotify-username", @"x-spotify-username", @"username", @"spotify-user-id", @"x-spotify-user-id"};
 
 static NSMutableDictionary<NSString *, NSArray<SGKaraokeLine *> *> *sg_lyrics;
 static NSMutableSet<NSString *> *sg_requested;
@@ -66,9 +66,29 @@ static void rememberHeaders(NSURLSession *session, NSURLRequest *request) {
     }];
     if (!all[@"authorization"]) return;
     NSMutableDictionary<NSString *, NSString *> *headers = [NSMutableDictionary dictionary];
+    NSString *spclientHost = request.URL.host;
+    if (spclientHost.length) {
+        NSNumber *port = request.URL.port;
+        headers[@"sg-spclient-host"] = port ? [NSString stringWithFormat:@"%@:%@", spclientHost, port] : spclientHost;
+    }
+    // Spotify addresses the signed-in account's rootlist with its actual username.
+    // Capture that path instead of asking the user to type their account name.
+    NSArray<NSString *> *pathParts = [request.URL.path componentsSeparatedByString:@"/"];
+    for (NSUInteger i = 0; i + 2 < pathParts.count; i++) {
+        if ([pathParts[i] isEqualToString:@"user"] && [pathParts[i + 2] isEqualToString:@"rootlist"]
+            && pathParts[i + 1].length) {
+            headers[@"spotify-username"] = [pathParts[i + 1] stringByRemovingPercentEncoding] ?: pathParts[i + 1];
+            break;
+        }
+    }
     for (NSUInteger i = 0; i < sizeof(kSpclientHeaders) / sizeof(*kSpclientHeaders); i++) {
         NSString *name = kSpclientHeaders[i];
         if (all[name]) headers[name] = all[name];
+    }
+    // Keep the account identity once learned, even when later requests are unrelated
+    // to the rootlist and therefore do not carry the username in their URL.
+    if (!headers[@"spotify-username"] && sg_spclientHeaders[@"spotify-username"]) {
+        headers[@"spotify-username"] = sg_spclientHeaders[@"spotify-username"];
     }
     dispatch_async(dispatch_get_main_queue(), ^{
         sg_spclientHeaders = headers;

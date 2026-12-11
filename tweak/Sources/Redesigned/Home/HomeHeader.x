@@ -23,6 +23,7 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Navbar/Navbar.h"
+#import "Core/SGHomeKeys.h"
 #import "Home.h"
 
 // Tries at finding the tab's name before settling for the English one: a miss walks the window.
@@ -37,6 +38,11 @@ static CGFloat sg_scrollProgress;
 // How far the page scrolls before the big title and the avatar are gone and the bar is fully in.
 static const CGFloat kFadeDistance = 48;
 static NSString *sg_tabName;
+static BOOL sg_revealFiltersForNavigation;
+
+static BOOL showHomeFilters(void) {
+    return sg_revealFiltersForNavigation || (SGFlag(SGKeyHomeShowFilters, YES) && !SGHidden(SGHideHomePills));
+}
 
 static void vanish(UIView *view) {
     if (!view) return;
@@ -136,7 +142,10 @@ static void applyScroll(UIScrollView *list) {
     p = MAX(0, MIN(1, p));
     sg_scrollProgress = p;
     if (sg_bar && sg_bar.alpha != p) sg_bar.alpha = p;
-    if (sg_title && sg_title.alpha != 1 - p) sg_title.alpha = 1 - p;
+    if (sg_title) {
+        CGFloat titleAlpha = showHomeFilters() ? 0 : 1 - p;
+        if (sg_title.alpha != titleAlpha) sg_title.alpha = titleAlpha;
+    }
     if (sg_face) {
         BOOL visible = SGFlag(SGRKeyNavbarProfilePhoto, YES);
         CGFloat alpha = visible ? 1 - p : 0;
@@ -144,6 +153,34 @@ static void applyScroll(UIScrollView *list) {
         sg_face.userInteractionEnabled = visible && p < 0.5;
         sg_face.accessibilityElementsHidden = !visible;
     }
+}
+
+static UIWindow *activeKeyWindow(void) {
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+            if (window.isKeyWindow) return window;
+        }
+    }
+    return nil;
+}
+
+void SGRHomeRevealFilterPills(BOOL reveal) {
+    sg_revealFiltersForNavigation = reveal;
+    UIWindow *window = activeKeyWindow();
+    if (!window) return;
+    __block UIView *pills = nil;
+    SGForEachView(window, ^(UIView *view) {
+        if (!pills && [NSStringFromClass(view.class) containsString:@"PillScrollView"]) pills = view;
+    });
+    for (UIView *view = pills; view; view = view.superview) {
+        view.hidden = NO;
+        view.alpha = 1;
+        view.userInteractionEnabled = YES;
+        view.accessibilityElementsHidden = NO;
+        if ([NSStringFromClass(view.class) containsString:@"HomeHeaderView"]) break;
+    }
+    if (sg_title && reveal) sg_title.alpha = 0;
 }
 
 void SGRHomeProfilePhotoPreferenceChanged(void) {
@@ -177,6 +214,23 @@ static void layoutHeader(UIViewController *page) {
     // Everything else in the stack goes; a part that holds the avatar stays.
     for (UIView *part in stack.arrangedSubviews) {
         if (face && [face isDescendantOfView:part]) continue;
+        {
+            __block BOOL holdsPills = NO;
+            SGForEachView(part, ^(UIView *view) {
+                if ([NSStringFromClass(view.class) containsString:@"PillScrollView"]) holdsPills = YES;
+            });
+            if (holdsPills) {
+                if (showHomeFilters()) {
+                    part.hidden = NO;
+                    part.alpha = 1;
+                    part.userInteractionEnabled = YES;
+                    part.accessibilityElementsHidden = NO;
+                } else {
+                    vanish(part);
+                }
+                continue;
+            }
+        }
         vanish(part);
     }
     SGRNavbarSetProfilePhotoVisible(face);
@@ -202,6 +256,7 @@ static void layoutHeader(UIViewController *page) {
     if (!CGRectEqualToRect(title.frame, frame)) title.frame = frame;
 
     sg_title = title;
+    title.alpha = showHomeFilters() ? 0 : 1 - sg_scrollProgress;
     sg_face = face;
     UIView *wrapper = header.superview;
     if (wrapper && SGRHomeGlassStyle()) {
@@ -257,6 +312,9 @@ static void layoutHeader(UIViewController *page) {
 %ctor {
     if (!SGRedesignedUI()) return;
     %init;
+    [[NSNotificationCenter defaultCenter] addObserverForName:SGHomeRevealFilterPillsNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        SGRHomeRevealFilterPills([note.object boolValue]);
+    }];
     SGRequireClasses(@[
         @"_TtC19Home_FunkisPageImpl20FunkisViewController",
         @"_TtC16Home_CarouselKit29TouchCancellingCollectionView",

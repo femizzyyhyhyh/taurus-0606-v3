@@ -77,9 +77,6 @@ static void event(NSString *kind, NSString *evidence) {
 %end
 
 %ctor {
-    #if !SG_DRIVER
-    if (!SGHidden(SGKeyLossless)) return;
-    #endif
     %init;
     dispatch_async(dispatch_get_main_queue(), ^{
         static SGSourceEvents *observer;

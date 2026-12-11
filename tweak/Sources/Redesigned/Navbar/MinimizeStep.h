@@ -2,15 +2,15 @@
 // UIKit so harness/tabbar/minimize-check.c runs it on the Mac.
 //
 // A scroll down of kSGRMinimizeTravel from where the page last turned minimizes the bar, and a scroll back up
-// of as much expands it again, anywhere in the list: the Music app's bar does the same. Less than that is a
-// finger resting on the glass, not a scroll. Reaching the top always expands it. Pulling past either end is
+// of as much expands it again, anywhere in the list. The larger travel threshold filters small reversals
+// and scroll bounce so the bar does not rapidly switch between layouts during ordinary scrolling. Reaching the top always expands it. Pulling past either end is
 // not counted, so the page springing back from its foot does not read as a scroll up, and a page with less
 // than kSGRMinimizeRange to scroll leaves the bar as it is.
 #include <CoreGraphics/CGBase.h>
 #include <math.h>
 #include <stdbool.h>
 
-static const CGFloat kSGRMinimizeTravel = 24;
+static const CGFloat kSGRMinimizeTravel = 48;
 static const CGFloat kSGRMinimizeRange = 120;
 
 typedef struct {

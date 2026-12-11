@@ -10,6 +10,12 @@ static SGModRow *choiceRow(NSString *title, NSString *subtitle, SGHomeChoice cho
                        SGHomeChoiceDefault(choice));
 }
 
+static SGModRow *coloredPageRow(NSString *title, NSString *symbol, UIColor *color, UIViewController *(^page)(void)) {
+    SGModRow *row = SGWithSymbol(SGPageRow(title, page), symbol);
+    if (color) row.color = color;
+    return row;
+}
+
 UIViewController *SGHomeGradientPage(void) {
     return [[SGModPage alloc] initWithTitle:@"Gradient"
                                       intro:@"Turning it on or off applies after you restart Spotify."
@@ -38,8 +44,16 @@ static UIViewController *libraryPage(void) {
 }
 
 UIViewController *SGHomeSettingsPage(void) {
+    UIColor *playlistsPink = [UIColor colorWithRed:0.96 green:0.21 blue:0.52 alpha:1.0];
+    UIColor *libraryPurple = [UIColor colorWithRed:0.55 green:0.36 blue:0.98 alpha:1.0];
+    UIColor *albumGreen = [UIColor colorWithRed:0.13 green:0.77 blue:0.42 alpha:1.0];
+    UIColor *artistCyan = [UIColor colorWithRed:0.02 green:0.71 blue:0.83 alpha:1.0];
+    UIColor *gradientAmber = [UIColor colorWithRed:0.96 green:0.62 blue:0.04 alpha:1.0];
+
     // The row reads its own state out, so the section says which colour is set without being opened.
-    SGModRow *gradient = SGPageRow(@"Gradient", ^UIViewController *{ return SGHomeGradientPage(); });
+    SGModRow *gradient = coloredPageRow(@"Gradient", @"rectangle.tophalf.inset.filled", gradientAmber, ^UIViewController *{
+        return SGHomeGradientPage();
+    });
     gradient.value = ^NSString *{
         if (!SGFlag(SGKeyHomeGradient, NO)) return @"Off";
         return SGHomeChoiceNames(SGHomeChoiceTint)[(NSUInteger)SGHomeChoiceValue(SGHomeChoiceTint)];
@@ -47,13 +61,14 @@ UIViewController *SGHomeSettingsPage(void) {
 
     NSArray<SGModSection *> *sections = @[
         SGSection(nil, @[
-            SGWithSymbol(SGPageRow(@"Playlists", ^UIViewController *{ return SGPlaylistSettingsPage(); }), @"music.note.list"),
-            SGWithSymbol(SGPageRow(@"Library", ^UIViewController *{ return libraryPage(); }), @"books.vertical"),
-            SGWithSymbol(SGPageRow(@"Album", ^UIViewController *{ return SGAlbumSettingsPage(); }), @"square.stack"),
-            SGWithSymbol(SGPageRow(@"Artist", ^UIViewController *{ return SGArtistSettingsPage(); }), @"music.mic"),
+            coloredPageRow(@"Playlists", @"music.note.list", playlistsPink, ^UIViewController *{ return SGPlaylistSettingsPage(); }),
+            coloredPageRow(@"Library", @"books.vertical", libraryPurple, ^UIViewController *{ return libraryPage(); }),
+            coloredPageRow(@"Album", @"square.stack", albumGreen, ^UIViewController *{ return SGAlbumSettingsPage(); }),
+            coloredPageRow(@"Artist", @"music.mic", artistCyan, ^UIViewController *{ return SGArtistSettingsPage(); }),
         ]),
         SGSection(@"Home", @[
-            SGWithSymbol(gradient, @"rectangle.tophalf.inset.filled"),
+            gradient,
+            SGSwitchRow(@"Show filter pills", @"Show All, Music and other filters in the redesigned Home header", SGKeyHomeShowFilters),
             SGFlagRow(@"Pull to refresh", @"ios-home-evopage-impl.pull_to_refresh_enabled"),
         ]),
         SGSection(@"Hide on Home", @[

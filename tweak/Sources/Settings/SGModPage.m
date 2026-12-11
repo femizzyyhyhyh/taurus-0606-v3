@@ -245,6 +245,20 @@ SGModRow *SGWithSymbol(SGModRow *row, NSString *symbol) {
     return row;
 }
 
+static UIImage *SGModAccentTile(NSString *symbol, UIColor *accent) {
+    CGSize size = CGSizeMake(30, 30);
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        CGRect bounds = (CGRect){CGPointZero, size};
+        [[accent colorWithAlphaComponent:0.22] setFill];
+        [[UIBezierPath bezierPathWithRoundedRect:bounds cornerRadius:8] fill];
+        UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightSemibold];
+        UIImage *glyph = [UIImage systemImageNamed:symbol withConfiguration:config];
+        [accent set];
+        [glyph drawInRect:CGRectMake(7, 7, 16, 16)];
+    }];
+}
+
 static UIView *valueAndChevron(NSString *text) {
     UILabel *label = [UILabel new];
     label.font = SGTitleFont();
@@ -621,20 +635,20 @@ static void showProgress(UITableViewCell *cell, SGModRow *row, BOOL animated) {
         return cell;
     }
     UITableViewCell *cell = SGDequeueCell(table, @"row");
-    SGFillCell(cell, row.title, row.subtitle, row.color, row.symbol);
+    UIColor *titleColor = [row.color isEqual:SGRed()] ? row.color : nil;
+    SGFillCell(cell, row.title, row.subtitle, titleColor, nil);
     UIListContentConfiguration *content = (UIListContentConfiguration *)cell.contentConfiguration;
-    if (row.color) content.secondaryTextProperties.color = row.color;
-    BOOL tile = row.symbol && !row.color;
     if (row.image) {
         content.image = [row.image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
         content.imageProperties.tintColor = row.color ?: UIColor.whiteColor;
-        content.imageToTextPadding = 14;
-    } else if (tile) {
-        content.image = SGTileImage(row.symbol);
+        content.imageToTextPadding = 12;
+    } else if (row.symbol) {
+        content.image = row.color ? SGModAccentTile(row.symbol, row.color) : SGTileImage(row.symbol);
+        content.imageToTextPadding = 12;
     }
     cell.contentConfiguration = content;
     BOOL leading = row.symbol || row.image;
-    cell.separatorInset = UIEdgeInsetsMake(0, leading ? (tile ? 58 : 48) : 16, 0, 0);
+    cell.separatorInset = UIEdgeInsetsMake(0, leading ? (row.symbol ? 58 : 48) : 16, 0, 0);
     showProgress(cell, row, NO);
 
     if (row.key) {
